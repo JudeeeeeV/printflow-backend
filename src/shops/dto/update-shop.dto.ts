@@ -1,6 +1,9 @@
 import {
   IsBoolean,
   IsNumber,
+  IsObject,
+  ValidateNested,
+  ValidateBy,
   IsString,
   Max,
   MaxLength,
@@ -10,7 +13,41 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+import { Type } from 'class-transformer';
+
+function IsPrice() {
+  return ValidateBy({
+    name: 'isPrice',
+    validator: {
+      validate: (value: unknown) => typeof value === 'number'
+        && /^\d+(?:\.\d{1,2})?$/.test(String(value))
+        && Number.isSafeInteger(Math.round(value * 100)),
+      defaultMessage: () => '$property must be a nonnegative price with up to two decimal places',
+    },
+  });
+}
+
+export class ShopPricingDto {
+  @IsPrice()
+  short: number;
+
+  @IsPrice()
+  a4: number;
+
+  @IsPrice()
+  long: number;
+
+  @IsPrice()
+  color_addon: number;
+}
+
 export class UpdateShopDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ShopPricingDto)
+  pricing?: ShopPricingDto;
+
   @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @MinLength(1)

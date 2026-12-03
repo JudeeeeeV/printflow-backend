@@ -19,8 +19,11 @@ async function seedPricing() {
   }
 
   for (const shop of shops) {
+    const matrix = shop.pricing_matrix;
+    if (matrix !== null && (typeof matrix !== 'object' || Array.isArray(matrix) || Object.keys(matrix).length !== 0)) continue;
     console.log(`Updating pricing for shop ${shop.id}...`);
-    const { error: updateError } = await supabase.from('shops').update({ pricing_matrix: defaultMatrix }).eq('id', shop.id);
+    const update = supabase.from('shops').update({ pricing_matrix: defaultMatrix }).eq('id', shop.id);
+    const { error: updateError } = await (matrix === null ? update.is('pricing_matrix', null) : update.eq('pricing_matrix', '{}'));
     if (updateError) console.error("Error updating shop:", updateError);
   }
   console.log("Seeding complete.");

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import OpenAI from 'openai';
+import { readRate } from './shop-pricing';
 import { UpdateShopDto } from './dto/update-shop.dto';
 import { normalizeShopPhoto, SHOP_PHOTO_BUCKET } from './shop-photo';
 import {
@@ -119,7 +120,19 @@ export class ShopsService {
         );
       }
     }
-    const payload: UpdateShopDto = {};
+    const payload: Omit<UpdateShopDto, 'pricing'> & { pricing_matrix?: object } = {};
+    if (updateData.pricing !== undefined) {
+      const current = await supabase.from('shops').select('pricing_matrix').eq('id', shopId).single();
+      if (current.error?.code === 'PGRST116') throw new NotFoundException('No shop is associated with this account.');
+      if (current.error || !current.data) throw new InternalServerErrorException('Could not load existing shop pricing.');
+      const blackAndWhite = readRate(current.data.pricing_matrix, 'color_mode_multipliers', 'BLACK_AND_WHITE');
+      if (!Number.isFinite(blackAndWhite)) throw new BadRequestException('Invalid stored black-and-white rate.');
+      const { short, a4, long, color_addon } = updateData.pricing;
+      payload.pricing_matrix = {
+        paper_sizes: { SHORT: short, A4: a4, LONG: long },
+        color_mode_multipliers: { BLACK_AND_WHITE: blackAndWhite, COLOR: color_addon },
+      };
+    }
     if (updateData.name !== undefined) {
       payload.name = updateData.name.trim();
       if (!payload.name)
@@ -156,7 +169,7 @@ export class ShopsService {
       .update(payload)
       .eq('id', shopId)
       .select(
-        'id, name, location, description, latitude, longitude, availability_override, opens_at, closes_at, timezone, gcash_number',
+        'id, name, location, description, latitude, longitude, availability_override, opens_at, closes_at, timezone, gcash_number, pricing_matrix',
       )
       .single();
 

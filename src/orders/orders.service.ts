@@ -1,3 +1,4 @@
+import { readRate } from '../shops/shop-pricing';
 import {
   Injectable,
   InternalServerErrorException,
@@ -162,24 +163,14 @@ export class OrdersService {
   }
 
   private calculatePrice(
-    pricingMatrix: any,
+    pricingMatrix: unknown,
     paperSize: string,
     printColorMode: string,
     pageCount: number,
     copies = 1,
   ): number {
-    // Only real numbers or non-blank numeric strings count as prices; Number()
-    // alone would turn null, '', false or [] into 0 and make the order free.
-    const toPrice = (value: unknown): number =>
-      typeof value === 'number'
-        ? value
-        : typeof value === 'string' && value.trim() !== ''
-          ? Number(value)
-          : NaN;
-    const basePrice = toPrice(pricingMatrix?.paper_sizes?.[paperSize]);
-    const colorAdditive = toPrice(
-      pricingMatrix?.color_mode_multipliers?.[printColorMode],
-    );
+    const basePrice = readRate(pricingMatrix, 'paper_sizes', paperSize);
+    const colorAdditive = readRate(pricingMatrix, 'color_mode_multipliers', printColorMode);
     if (
       !Number.isFinite(basePrice) ||
       basePrice < 0 ||
