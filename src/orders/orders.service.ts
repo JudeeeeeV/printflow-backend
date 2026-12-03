@@ -1,4 +1,5 @@
 import { readRate } from '../shops/shop-pricing';
+import { deleteExpiredOrderFiles } from './order-file-retention';
 import {
   Injectable,
   InternalServerErrorException,
@@ -994,6 +995,11 @@ export class OrdersService {
   @Cron(CronExpression.EVERY_HOUR)
   sweepOrderOperations() {
     return this.operations.sweep();
+  }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  deleteExpiredOrderFiles() {
+    return deleteExpiredOrderFiles(this.supabaseService, this.logger);
   }
 
   async ensureReceiptsBucket() {
