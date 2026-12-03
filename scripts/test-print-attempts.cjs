@@ -9,6 +9,8 @@ const MIGRATION =
   'supabase/migrations/20261108000000_print_attempts_and_fulfillment.sql';
 const REVISION_REF =
   'supabase/migrations/20261108010000_print_attempt_revision_ref.sql';
+const BLOCK_EVENT_DELETE =
+  'supabase/migrations/20261203010000_print_job_events_block_delete.sql';
 const CHECKS = {
   document: true,
   revision: true,
@@ -156,6 +158,10 @@ async function main(existingRevisionColumn) {
     const revisionRef = readFileSync(REVISION_REF, 'utf8');
     await db.exec(revisionRef);
     await db.exec(revisionRef);
+
+    const blockEventDelete = readFileSync(BLOCK_EVENT_DELETE, 'utf8');
+    await db.exec(blockEventDelete);
+    await db.exec(blockEventDelete);
 
     if (existingRevisionColumn) {
       const stored = (await create(beforeCorrection)).attempt;
@@ -311,6 +317,25 @@ async function main(existingRevisionColumn) {
       () => db.query("update public.print_job_events set outcome = 'x'"),
       /append-only/,
     );
+    // NFR-AUD-01: neither the owner, a cascade nor the backend role can erase history.
+    const eventsBefore = (await one('select count(*)::int as n from public.print_job_events')).n;
+    await assert.rejects(
+      () => db.query('delete from public.print_job_events where attempt_id = $1', [attemptId]),
+      /append-only/,
+    );
+    await assert.rejects(
+      () => db.query('delete from public.print_jobs where attempt_id = $1', [attemptId]),
+      /append-only/,
+    );
+    await db.exec('set role service_role');
+    for (const sql of [
+      "update public.print_job_events set outcome = 'x'",
+      'delete from public.print_job_events',
+      'truncate public.print_job_events',
+    ])
+      await assert.rejects(() => db.query(sql), /permission denied/);
+    await db.exec('reset role');
+    assert.equal((await one('select count(*)::int as n from public.print_job_events')).n, eventsBefore);
 
     // --- Output confirmation and handover -----------------------------------
     assert.equal(

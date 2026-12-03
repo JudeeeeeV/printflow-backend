@@ -88,7 +88,7 @@ async function main() {
     await db.query('insert into public.admins values($1)', [admin]);
 
     let stranded, strandedBefore;
-    const migrations = readdirSync('supabase/migrations').filter(name => /^202611.*\.sql$/.test(name)).sort();
+    const migrations = readdirSync('supabase/migrations').filter(name => /^20261[12].*\.sql$/.test(name)).sort();
     assert.ok(migrations.includes(REPAIR), 'The final repair must be included');
     for (const name of migrations) {
       if (name === REPAIR) {
@@ -245,6 +245,9 @@ async function main() {
         assert.equal(await scalar("select has_function_privilege($1,$2,'EXECUTE')", [role, signature]), false, `${role}: ${signature}`);
       }
     }
+    const audit = (await db.query(readFileSync('scripts/nfr/aud-01-completeness.sql', 'utf8'))).rows;
+    assert.equal(audit.length, 7);
+    for (const row of audit) assert.equal(Number(row.violations), 0, row.check_name);
     const installation = await db.exec(readFileSync('scripts/verify-payment-installation.sql', 'utf8'));
     const checks = new Map(installation[0].rows.map(check => [check.check_name, check.result]));
     for (const name of ['apply_order_decision', 'order_has_valid_asset', 'guard_order_payment_workflow']) {

@@ -419,6 +419,7 @@ async function main() {
     await assert.rejects(() => decide(invalid,'ACCEPT',{},otherShop,'SHOP'), /owning shop/);
     await assert.rejects(() => decide(invalid,'CANCEL',{},randomUUID(),'STUDENT'), /not found/);
     await assert.rejects(() => db.query('delete from public.order_decisions where order_id=$1',[cash]), /append-only/);
+    await assert.rejects(() => db.query("update public.order_decisions set reason='x' where order_id=$1",[cash]), /append-only/);
     // Upgrade the previous separate-decision workflow without reopening closed
     // orders, inventing payment evidence, or changing cash acceptance.
     const verifiedInquiry = await create();
