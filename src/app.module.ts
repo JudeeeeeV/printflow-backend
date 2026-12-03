@@ -12,6 +12,7 @@ import { AdminModule } from './admin/admin.module';
 import { EdgeModule } from './edge/edge.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { isLoadTestRequest } from './common/load-test';
 import { APP_GUARD } from '@nestjs/core';
 import { createHash } from 'node:crypto';
 import { DaemonDevicesModule } from './daemon-devices/daemon-devices.module';
@@ -101,7 +102,10 @@ import { DataEventsModule } from './events/data-events.module';
         return config;
       },
     }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60_000, limit: 100 }],
+      skipIf: (context) => isLoadTestRequest(context),
+    }),
     ScheduleModule.forRoot(),
     SupabaseModule,
     IamModule,
