@@ -102,19 +102,22 @@ describe('Shop location API authorization', () => {
       expect(writes).toEqual([]);
     });
 
-    it.each(['shop-a', 'shop-b'])('clears only the authenticated shop %s', async (token) => {
-      rows['shop-a'].gcash_qr_url = 'shop-a/qr.png';
-      rows['shop-b'].gcash_qr_url = 'shop-b/qr.png';
-      const other = token === 'shop-a' ? 'shop-b' : 'shop-a';
-      await request(app.getHttpServer())
-        .delete('/shops/gcash-qr')
-        .set('Authorization', `Bearer ${token}`)
-        .send({ shopId: other })
-        .expect(200, { gcash_qr_url: null });
-      expect(writes).toEqual([token]);
-      expect(rows[token].gcash_qr_url).toBeNull();
-      expect(rows[other].gcash_qr_url).toBe(`${other}/qr.png`);
-    });
+    it.each(['shop-a', 'shop-b'])(
+      'clears only the authenticated shop %s',
+      async (token) => {
+        rows['shop-a'].gcash_qr_url = 'shop-a/qr.png';
+        rows['shop-b'].gcash_qr_url = 'shop-b/qr.png';
+        const other = token === 'shop-a' ? 'shop-b' : 'shop-a';
+        await request(app.getHttpServer())
+          .delete('/shops/gcash-qr')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ shopId: other })
+          .expect(200, { gcash_qr_url: null });
+        expect(writes).toEqual([token]);
+        expect(rows[token].gcash_qr_url).toBeNull();
+        expect(rows[other].gcash_qr_url).toBe(`${other}/qr.png`);
+      },
+    );
 
     it('returns 404 when the account has no shop', async () => {
       await request(app.getHttpServer())
@@ -128,22 +131,40 @@ describe('Shop location API authorization', () => {
   describe('print pricing', () => {
     const pricing = { short: 2.25, a4: 3.5, long: 0, color_addon: 1.25 };
     it('saves rates only for the authenticated shop and preserves its B&W charge', async () => {
-      rows['shop-a'].pricing_matrix = { color_mode_multipliers: { BLACK_AND_WHITE: 0.5 } };
-      const response = await request(app.getHttpServer()).patch('/shops/me')
-        .set('Authorization', 'Bearer shop-a').send({ pricing }).expect(200);
+      rows['shop-a'].pricing_matrix = {
+        color_mode_multipliers: { BLACK_AND_WHITE: 0.5 },
+      };
+      const response = await request(app.getHttpServer())
+        .patch('/shops/me')
+        .set('Authorization', 'Bearer shop-a')
+        .send({ pricing })
+        .expect(200);
       expect(response.body.pricing_matrix).toEqual({
         paper_sizes: { SHORT: 2.25, A4: 3.5, LONG: 0 },
         color_mode_multipliers: { BLACK_AND_WHITE: 0.5, COLOR: 1.25 },
       });
       expect(writes).toEqual(['shop-a']);
-      await request(app.getHttpServer()).patch('/shops/me')
-        .set('Authorization', 'Bearer student').send({ pricing }).expect(403);
+      await request(app.getHttpServer())
+        .patch('/shops/me')
+        .set('Authorization', 'Bearer student')
+        .send({ pricing })
+        .expect(403);
     });
-    it.each([{}, null, [], { ...pricing, short: '2' }, { ...pricing, a4: -1 },
-      { ...pricing, long: 1e-7 }, { ...pricing, short: 1.005 }, { ...pricing, extra: 3 }])
-    ('rejects invalid pricing %j without a write', async invalid => {
-      await request(app.getHttpServer()).patch('/shops/me').set('Authorization', 'Bearer shop-a')
-        .send({ pricing: invalid }).expect(400);
+    it.each([
+      {},
+      null,
+      [],
+      { ...pricing, short: '2' },
+      { ...pricing, a4: -1 },
+      { ...pricing, long: 1e-7 },
+      { ...pricing, short: 1.005 },
+      { ...pricing, extra: 3 },
+    ])('rejects invalid pricing %j without a write', async (invalid) => {
+      await request(app.getHttpServer())
+        .patch('/shops/me')
+        .set('Authorization', 'Bearer shop-a')
+        .send({ pricing: invalid })
+        .expect(400);
       expect(writes).toEqual([]);
     });
   });

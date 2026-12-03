@@ -1,4 +1,5 @@
 import { readRate } from '../shops/shop-pricing';
+import { deleteExpiredOrderFiles } from './order-file-retention';
 import {
   Injectable,
   InternalServerErrorException,
@@ -130,6 +131,26 @@ export type ReceiptResult = Omit<CreatedOrderResult, 'orderId'>;
 /** How long a repeat of the same file to the same shop prompts for confirmation. */
 const DUPLICATE_WINDOW_MS = 30 * 60_000;
 
+interface StoredAsset {
+  file_url: string;
+  [column: string]: unknown;
+}
+
+interface StoredReceipt {
+  receipt_url: string;
+  [column: string]: unknown;
+}
+
+/** An order row whose related rows still hold private storage paths. */
+interface StoredOrder {
+  id: string;
+  state: string;
+  assets?: StoredAsset[] | null;
+  payment_receipts?: StoredReceipt[] | null;
+  shops?: { gcash_qr_url?: string | null; [column: string]: unknown } | null;
+  [column: string]: unknown;
+}
+
 interface ShopPricingRow {
   pricing_matrix: {
     paper_sizes?: Record<string, number>;
@@ -170,7 +191,11 @@ export class OrdersService {
     copies = 1,
   ): number {
     const basePrice = readRate(pricingMatrix, 'paper_sizes', paperSize);
-    const colorAdditive = readRate(pricingMatrix, 'color_mode_multipliers', printColorMode);
+    const colorAdditive = readRate(
+      pricingMatrix,
+      'color_mode_multipliers',
+      printColorMode,
+    );
     if (
       !Number.isFinite(basePrice) ||
       basePrice < 0 ||
@@ -224,11 +249,11 @@ export class OrdersService {
     }
   }
 
-  private async signOrderStorageFields(order: any): Promise<any> {
-    const signed = { ...order };
+  private async signOrderStorageFields(order: StoredOrder) {
+    const signed: Record<string, unknown> = { ...order };
     if (Array.isArray(order.assets)) {
       signed.assets = await Promise.all(
-        order.assets.map(async (asset: any) => ({
+        order.assets.map(async (asset) => ({
           ...asset,
           file_url: await this.supabaseService.createSignedStorageUrl(
             'assets',
@@ -240,7 +265,7 @@ export class OrdersService {
     }
     if (Array.isArray(order.payment_receipts)) {
       signed.payment_receipts = await Promise.all(
-        order.payment_receipts.map(async (receipt: any) => ({
+        order.payment_receipts.map(async (receipt) => ({
           ...receipt,
           receipt_url: await this.supabaseService.createSignedStorageUrl(
             'receipts',
@@ -384,9 +409,9 @@ export class OrdersService {
       );
     }
     // Apply the allowlist before profile lookups, signing, or returning assets.
-    const orders = (data || []).filter((order) =>
-      SHOP_VISIBLE_ORDER_STATES.has(order.state),
-    );
+    const orders = (
+      (data || []) as Array<StoredOrder & { client_id: string }>
+    ).filter((order) => SHOP_VISIBLE_ORDER_STATES.has(order.state));
     const clientIds = [...new Set(orders.map((order) => order.client_id))];
     if (!clientIds.length) return [];
     const [{ data: clients, error: clientsError }, assets, receipts, attempts] =
@@ -398,16 +423,14 @@ export class OrdersService {
         this.supabaseService.createSignedStorageUrls(
           'assets',
           orders.flatMap((order) =>
-            (order.assets || []).map(
-              (asset: { file_url: string }) => asset.file_url,
-            ),
+            (order.assets || []).map((asset) => asset.file_url),
           ),
         ),
         this.supabaseService.createSignedStorageUrls(
           'receipts',
           orders.flatMap((order) =>
             (order.payment_receipts || []).map(
-              (receipt: { receipt_url: string }) => receipt.receipt_url,
+              (receipt) => receipt.receipt_url,
             ),
           ),
         ),
@@ -436,16 +459,14 @@ export class OrdersService {
         : null,
       attempt_count: attempts.counts.get(order.id) || 0,
       client_name: names.get(order.client_id) || null,
-      assets: (order.assets || []).map((asset: { file_url: string }) => ({
+      assets: (order.assets || []).map((asset) => ({
         ...asset,
         file_url: assets.get(asset.file_url) || null,
       })),
-      payment_receipts: (order.payment_receipts || []).map(
-        (receipt: { receipt_url: string }) => ({
-          ...receipt,
-          receipt_url: receipts.get(receipt.receipt_url) || null,
-        }),
-      ),
+      payment_receipts: (order.payment_receipts || []).map((receipt) => ({
+        ...receipt,
+        receipt_url: receipts.get(receipt.receipt_url) || null,
+      })),
     }));
   }
 
@@ -461,7 +482,7 @@ export class OrdersService {
         )
         .eq('id', orderId)
         .eq('client_id', userId)
-        .single();
+        .single<StoredOrder>();
 
     let { data, error } = await fetchOrder(true);
     if (isMissingGcashNumberColumn(error)) {
@@ -472,9 +493,7 @@ export class OrdersService {
     if (error || !data) {
       throw new NotFoundException('Order not found');
     }
-    const [staged] = await this.withFulfillmentStages([
-      data as unknown as { id: string; state: string },
-    ]);
+    const [staged] = await this.withFulfillmentStages([data]);
     return this.signOrderStorageFields(staged);
   }
 
@@ -714,9 +733,8 @@ export class OrdersService {
     const paperSize = settings?.paperSize ?? order.paper_size;
     const colorMode = settings?.printColorMode ?? order.print_color_mode;
     const copies = settings?.copies ?? order.copies ?? 1;
-    const orientation = (settings?.orientation ??
-      order.orientation ??
-      'PORTRAIT') as PrintOrientation;
+    const orientation =
+      settings?.orientation ?? order.orientation ?? 'PORTRAIT';
 
     await this.requireVerifiedShop(shopId);
     const { data: shop, error: shopError } = await supabase
@@ -734,6 +752,7 @@ export class OrdersService {
     let pageCount: number;
     let asset: Record<string, unknown> | undefined;
     if (file) {
+      const startedAt = performance.now();
       const printable = await this.printableDocuments
         .normalize(file, paperSize, orientation)
         .catch((error: unknown) => {
@@ -746,6 +765,7 @@ export class OrdersService {
         printable.buffer,
         file,
       );
+      this.logDocumentTiming(file, pageCount, startedAt);
     } else {
       pageCount = await this.getAssetPageCount(draftId);
     }
@@ -824,6 +844,18 @@ export class OrdersService {
       throw documentUploadError(error);
     }
     return sha256(file.buffer);
+  }
+
+  /** Received-to-saved time (NFR-PERF-03). Never logs names or who uploaded. */
+  private logDocumentTiming(
+    file: Express.Multer.File,
+    pageCount: number,
+    startedAt: number,
+  ): void {
+    const ms = Math.round(performance.now() - startedAt);
+    this.logger.log(
+      `Document processed type=${file.mimetype} bytes=${file.size} pages=${pageCount} ms=${ms}`,
+    );
   }
 
   /** The path is fixed per operation, so a retry replaces rather than strands. */
@@ -912,6 +944,7 @@ export class OrdersService {
         throw new BadRequestException('This shop is currently closed.');
       }
 
+      const startedAt = performance.now();
       const printable = await this.printableDocuments
         .normalize(file, payload.paperSize, payload.orientation)
         .catch((error: unknown) => {
@@ -933,6 +966,7 @@ export class OrdersService {
         printable.buffer,
         file,
       );
+      this.logDocumentTiming(file, pageCount, startedAt);
       const { result } = await claim.commit<CreatedOrderResult>({
         message: 'Order created successfully',
         order: {
@@ -961,6 +995,11 @@ export class OrdersService {
   @Cron(CronExpression.EVERY_HOUR)
   sweepOrderOperations() {
     return this.operations.sweep();
+  }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  deleteExpiredOrderFiles() {
+    return deleteExpiredOrderFiles(this.supabaseService, this.logger);
   }
 
   async ensureReceiptsBucket() {
@@ -1100,7 +1139,11 @@ export class OrdersService {
       if (
         !['CANCELLED', 'REJECTED', 'EXPIRED', 'COMPLETED'].includes(owned.state)
       )
-        await validateStoredOrderDocument(this.supabaseService, this.printableDocuments, orderId);
+        await validateStoredOrderDocument(
+          this.supabaseService,
+          this.printableDocuments,
+          orderId,
+        );
     }
     const order = await applyOrderDecision(
       this.supabaseService,
@@ -1136,7 +1179,12 @@ export class OrdersService {
       .eq('shop_id', shopId)
       .single();
     if (error || !owned) throw new NotFoundException('Order not found.');
-    if (action === 'ACCEPT') await validateStoredOrderDocument(this.supabaseService, this.printableDocuments, orderId);
+    if (action === 'ACCEPT')
+      await validateStoredOrderDocument(
+        this.supabaseService,
+        this.printableDocuments,
+        orderId,
+      );
     const order = await applyOrderDecision(
       this.supabaseService,
       orderId,

@@ -140,7 +140,14 @@ describe('MicrosoftAuthService (real Supabase PKCE client, mocked HTTP)', () => 
     const f = fixture();
     f.user.email = 'juan.delacruz@cit.edu';
     f.user.identities[0].identity_data.email = f.user.email;
-    f.single.mockResolvedValue({ data: { role: 'STUDENT', first_name: 'Juan Miguel', last_name: 'De la Cruz' }, error: null });
+    f.single.mockResolvedValue({
+      data: {
+        role: 'STUDENT',
+        first_name: 'Juan Miguel',
+        last_name: 'De la Cruz',
+      },
+      error: null,
+    });
     const { state, transaction } = await f.begin();
     await f.service.finish('code', state, transaction);
     expect(f.update).not.toHaveBeenCalled();
@@ -150,10 +157,18 @@ describe('MicrosoftAuthService (real Supabase PKCE client, mocked HTTP)', () => 
     const f = fixture();
     f.user.email = 'juan.delacruz@cit.edu';
     f.user.identities[0].identity_data.email = f.user.email;
-    f.updateName.mockResolvedValue({ error: { message: 'database unavailable' } });
+    f.updateName.mockResolvedValue({
+      error: { message: 'database unavailable' },
+    });
     const { state, transaction } = await f.begin();
-    await expect(f.service.finish('code', state, transaction)).rejects.toMatchObject({ code: 'failed' });
-    expect(f.fetchMock.mock.calls.some(([url]) => requestUrl(url).includes('/logout?scope=local'))).toBe(true);
+    await expect(
+      f.service.finish('code', state, transaction),
+    ).rejects.toMatchObject({ code: 'failed' });
+    expect(
+      f.fetchMock.mock.calls.some(([url]) =>
+        requestUrl(url).includes('/logout?scope=local'),
+      ),
+    ).toBe(true);
   });
 
   it('binds the browser transaction to an S256 challenge and requests email', async () => {

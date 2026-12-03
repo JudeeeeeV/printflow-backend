@@ -28,6 +28,8 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - name: Lint
+        run: npm run lint:check
       - run: npm run build
       - name: Unit tests
         run: npm test
@@ -44,6 +46,7 @@ jobs:
           npm run test:payment-sql
           npm run test:merged-sql
           npm run test:queue-sql
+          npm run test:retention-sql
           node scripts/test-client-names-migration.cjs
           node scripts/test-shop-locations.cjs
           node scripts/test-shop-photos.cjs

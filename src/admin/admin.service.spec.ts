@@ -39,7 +39,7 @@ function fixture(enabled = true) {
     { sign } as unknown as JwtService,
     {} as DaemonDevicesService,
     { decrypt: () => secret } as unknown as TotpEncryptionService,
-      {} as PrintableDocumentService,
+    {} as PrintableDocumentService,
   );
   return {
     service,
@@ -82,7 +82,7 @@ describe('AdminService', () => {
 
   it('fails closed if challenge persistence fails', async () => {
     const { service, insert, sign } = fixture();
-    insert.mockResolvedValue({ error: { message: 'DB unavailable' } } as never);
+    insert.mockResolvedValue({ error: { message: 'DB unavailable' } });
     await expect(
       service.login('admin@example.test', 'password'),
     ).rejects.toBeInstanceOf(InternalServerErrorException);

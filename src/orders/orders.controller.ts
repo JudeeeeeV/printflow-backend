@@ -273,7 +273,7 @@ export class OrdersController {
     @Body() body: UpdateOrderStateDto,
     @Req() req: OrderRequest,
   ) {
-    const shopId = (req as any).user.id;
+    const shopId = req.user.id;
     return this.ordersService.updateOrderState(shopId, orderId, body.state, {
       expectedAttemptId: body.expectedAttemptId,
       confirmed: body.confirmed,

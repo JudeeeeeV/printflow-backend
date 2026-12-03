@@ -16,6 +16,11 @@ import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 
+interface ProfileNames {
+  first_name: string | null;
+  last_name: string | null;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -28,7 +33,7 @@ export class AuthService {
       .from('users')
       .select('first_name, last_name')
       .eq('id', userId)
-      .single();
+      .single<ProfileNames>();
     if (error || !data)
       throw new InternalServerErrorException('Unable to load your profile.');
     return { firstName: data.first_name || '', lastName: data.last_name || '' };
@@ -41,7 +46,7 @@ export class AuthService {
       .update({ first_name: dto.firstName, last_name: dto.lastName })
       .eq('id', userId)
       .select('first_name, last_name')
-      .single();
+      .single<ProfileNames>();
     if (error || !data)
       throw new InternalServerErrorException(
         'Unable to save your name. Please try again.',

@@ -60,7 +60,7 @@ export class SupabaseAuthGuard implements CanActivate {
       .from('users')
       .select('role')
       .eq('id', user.id)
-      .single();
+      .single<{ role: string }>();
 
     throwIfReadFailed(profileError);
     if (profileError || !userProfile) {

@@ -17,7 +17,18 @@ import {
   IMAGE_MIME_TYPES,
   secureObjectName,
 } from '../common/upload-security';
-import { withEffectiveAvailability } from './shop-availability';
+import {
+  withEffectiveAvailability,
+  type ShopAvailability,
+} from './shop-availability';
+
+interface ShopRow extends ShopAvailability {
+  id: string;
+  shop_photo_path?: string | null;
+  business_permit_url?: string | null;
+  gcash_qr_url?: string | null;
+  [column: string]: unknown;
+}
 
 @Injectable()
 export class ShopsService {
@@ -43,13 +54,13 @@ export class ShopsService {
     if (error) {
       throw new InternalServerErrorException(error.message);
     }
-    const shops = data || [];
+    const shops = (data || []) as ShopRow[];
     // Keep ownership checks before batching: a shop cannot sign another shop's photo.
     const photoPaths = shops.map(({ id, shop_photo_path }) =>
       shop_photo_path &&
       shop_photo_path.startsWith(`${id}/`) &&
       !shop_photo_path.includes('..')
-        ? (shop_photo_path as string)
+        ? shop_photo_path
         : null,
     );
     const photos = await this.supabaseService.createSignedStorageUrls(
@@ -61,7 +72,7 @@ export class ShopsService {
     return shops.map(({ shop_photo_path, ...shop }, index) => ({
       ...withEffectiveAvailability(shop, now),
       shop_photo_url: photoPaths[index]
-        ? photos.get(photoPaths[index]!) || null
+        ? photos.get(photoPaths[index]) || null
         : null,
     }));
   }
@@ -72,7 +83,7 @@ export class ShopsService {
       .from('shops')
       .select('*')
       .eq('id', shopId)
-      .single();
+      .single<ShopRow>();
 
     if (error) {
       throw new InternalServerErrorException(error.message);
@@ -120,17 +131,35 @@ export class ShopsService {
         );
       }
     }
-    const payload: Omit<UpdateShopDto, 'pricing'> & { pricing_matrix?: object } = {};
+    const payload: Omit<UpdateShopDto, 'pricing'> & {
+      pricing_matrix?: object;
+    } = {};
     if (updateData.pricing !== undefined) {
-      const current = await supabase.from('shops').select('pricing_matrix').eq('id', shopId).single();
-      if (current.error?.code === 'PGRST116') throw new NotFoundException('No shop is associated with this account.');
-      if (current.error || !current.data) throw new InternalServerErrorException('Could not load existing shop pricing.');
-      const blackAndWhite = readRate(current.data.pricing_matrix, 'color_mode_multipliers', 'BLACK_AND_WHITE');
-      if (!Number.isFinite(blackAndWhite)) throw new BadRequestException('Invalid stored black-and-white rate.');
+      const current = await supabase
+        .from('shops')
+        .select('pricing_matrix')
+        .eq('id', shopId)
+        .single();
+      if (current.error?.code === 'PGRST116')
+        throw new NotFoundException('No shop is associated with this account.');
+      if (current.error || !current.data)
+        throw new InternalServerErrorException(
+          'Could not load existing shop pricing.',
+        );
+      const blackAndWhite = readRate(
+        current.data.pricing_matrix,
+        'color_mode_multipliers',
+        'BLACK_AND_WHITE',
+      );
+      if (!Number.isFinite(blackAndWhite))
+        throw new BadRequestException('Invalid stored black-and-white rate.');
       const { short, a4, long, color_addon } = updateData.pricing;
       payload.pricing_matrix = {
         paper_sizes: { SHORT: short, A4: a4, LONG: long },
-        color_mode_multipliers: { BLACK_AND_WHITE: blackAndWhite, COLOR: color_addon },
+        color_mode_multipliers: {
+          BLACK_AND_WHITE: blackAndWhite,
+          COLOR: color_addon,
+        },
       };
     }
     if (updateData.name !== undefined) {
@@ -218,7 +247,7 @@ export class ShopsService {
       .from('shops')
       .select('id, shop_photo_path')
       .eq('id', shopId)
-      .single();
+      .single<{ id: string; shop_photo_path: string | null }>();
     if (shopError?.code === 'PGRST116' || (!shopError && !shop)) {
       throw new NotFoundException('No shop is associated with this account.');
     }
@@ -329,7 +358,10 @@ export class ShopsService {
 
         const responseContent = response.choices[0].message.content;
         if (responseContent) {
-          const parsed = JSON.parse(responseContent);
+          const parsed = JSON.parse(responseContent) as {
+            action?: string;
+            reasoning?: string;
+          };
           // Force uppercase and fallback to DENY if it doesn't explicitly say ACCEPT
           const rawAction = String(parsed.action || '')
             .toUpperCase()
@@ -357,7 +389,7 @@ export class ShopsService {
       })
       .eq('id', shopId)
       .select()
-      .single();
+      .single<ShopRow>();
 
     if (updateError) {
       throw new InternalServerErrorException(
@@ -420,7 +452,7 @@ export class ShopsService {
       })
       .eq('id', shopId)
       .select()
-      .single();
+      .single<ShopRow>();
 
     if (updateError) {
       throw new InternalServerErrorException(

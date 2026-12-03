@@ -30,7 +30,7 @@ async function main() {
       create unique index print_jobs_one_active_per_order_idx on public.print_jobs(order_id) where status <> 'FAILED';
     `);
  await db.exec("alter table public.users add column first_name text, add column last_name text; alter table public.orders add column paper_size text default 'A4', add column print_color_mode text default 'BLACK_AND_WHITE', add column orientation text default 'PORTRAIT', add column order_name text; alter table public.assets add column original_filename text;");
- for(const name of readdirSync('supabase/migrations').filter(name=>/^202611.*\.sql$/.test(name)).sort()) await db.exec(readFileSync('supabase/migrations/'+name,'utf8'));
+ for(const name of readdirSync('supabase/migrations').filter(name=>/^20261[12].*\.sql$/.test(name)).sort()) await db.exec(readFileSync('supabase/migrations/'+name,'utf8'));
  await db.query("insert into public.users(id,role,first_name,last_name) values($1,'STUDENT','Ana','Cruz'),($2,'CLERK','Shop','Owner'),($3,'CLERK','Other','Shop')",[student,shop,other]);
  await db.query("insert into public.shops values($1,'VERIFIED'),($2,'VERIFIED')",[shop,other]);
  const create=async(overrides={})=>{

@@ -8,7 +8,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Only absent rates inherit defaults. An explicitly invalid price cannot become a free page. */
-export function readRate(matrix: unknown, group: keyof typeof DEFAULT_PRICING, key: string): number {
+export function readRate(
+  matrix: unknown,
+  group: keyof typeof DEFAULT_PRICING,
+  key: string,
+): number {
   const defaults: Readonly<Record<string, number>> = DEFAULT_PRICING[group];
   if (!Object.hasOwn(defaults, key)) return NaN;
   if (matrix == null) return defaults[key];
@@ -18,6 +22,9 @@ export function readRate(matrix: unknown, group: keyof typeof DEFAULT_PRICING, k
   if (!isRecord(rates)) return NaN;
   if (!Object.hasOwn(rates, key)) return defaults[key];
   const raw = rates[key];
-  const rate = typeof raw === 'number' || (typeof raw === 'string' && raw.trim()) ? Number(raw) : NaN;
+  const rate =
+    typeof raw === 'number' || (typeof raw === 'string' && raw.trim())
+      ? Number(raw)
+      : NaN;
   return Number.isFinite(rate) && rate >= 0 ? rate : NaN;
 }

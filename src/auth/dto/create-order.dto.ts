@@ -1,4 +1,4 @@
-import { IsString, IsUrl, IsNotEmpty, IsUUID } from 'class-validator';
+import { IsUrl, IsNotEmpty, IsUUID } from 'class-validator';
 
 export class CreateOrderDto {
   @IsUUID(4, { message: 'Invalid Shop ID format' })

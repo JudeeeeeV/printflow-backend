@@ -55,20 +55,24 @@ describe('OrdersService.calculatePrice', () => {
     ['P29', matrix(Number.MAX_VALUE, 0), 'A4', 'COLOR', 1, null],
     ['Short default', {}, 'SHORT', 'BLACK_AND_WHITE', 2, 4],
     ['Long color default', null, 'LONG', 'COLOR', 2, 14],
-    ['Custom short color', { paper_sizes: { SHORT: 2.25 }, color_mode_multipliers: { COLOR: 0.5 } }, 'SHORT', 'COLOR', 8, 22],
+    [
+      'Custom short color',
+      { paper_sizes: { SHORT: 2.25 }, color_mode_multipliers: { COLOR: 0.5 } },
+      'SHORT',
+      'COLOR',
+      8,
+      22,
+    ],
     ['P30', matrix(), 'A4', 'COLOR', 1001, 6006],
-  ])(
-    '%s expected result',
-    (_id, pricing, paper, color, pages, expected) => {
-      if (expected === null) {
-        expect(() => calculate(pricing, paper, color, pages)).toThrow(
-          BadRequestException,
-        );
-      } else {
-        expect(calculate(pricing, paper, color, pages)).toBe(expected);
-      }
-    },
-  );
+  ])('%s expected result', (_id, pricing, paper, color, pages, expected) => {
+    if (expected === null) {
+      expect(() => calculate(pricing, paper, color, pages)).toThrow(
+        BadRequestException,
+      );
+    } else {
+      expect(calculate(pricing, paper, color, pages)).toBe(expected);
+    }
+  });
 
   it.each([
     ['C01', 1, 30],
@@ -79,11 +83,12 @@ describe('OrdersService.calculatePrice', () => {
     expect(calculate(matrix(), 'A4', 'COLOR', 5, copies)).toBe(expected);
   });
 
-  it.each([['C03', 0], ['C04', 100]])(
-    '%s rejects a copy count outside 1..99', (_id, copies) => {
-      expect(() => calculate(matrix(), 'A4', 'COLOR', 5, copies)).toThrow(
-        BadRequestException,
-      );
-    },
-  );
+  it.each([
+    ['C03', 0],
+    ['C04', 100],
+  ])('%s rejects a copy count outside 1..99', (_id, copies) => {
+    expect(() => calculate(matrix(), 'A4', 'COLOR', 5, copies)).toThrow(
+      BadRequestException,
+    );
+  });
 });

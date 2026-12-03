@@ -18,6 +18,36 @@ import { PrintableDocumentService } from '../orders/printable-document.service';
 import { validateStoredOrderDocument } from '../orders/stored-order-document';
 import { applyOrderDecision } from '../orders/payment-workflow';
 
+/** supabase-js types RPC results as `any`. */
+interface RpcResult {
+  data: unknown;
+  error: { message: string } | null;
+}
+
+interface AdminRow {
+  id: string;
+  email: string;
+  password_hash: string;
+  is_2fa_enabled: boolean | null;
+  two_factor_secret?: string | null;
+  two_factor_secret_encrypted?: string | null;
+}
+
+export interface StoredShop {
+  id: string;
+  business_permit_url: string | null;
+  [column: string]: unknown;
+}
+
+interface DisputedOrder {
+  id: string;
+  payment_receipts: Array<{
+    receipt_url: string | null;
+    [column: string]: unknown;
+  }> | null;
+  [column: string]: unknown;
+}
+
 @Injectable()
 export class AdminService {
   constructor(
@@ -47,7 +77,7 @@ export class AdminService {
       .from('admins')
       .select('*')
       .eq('email', email)
-      .single();
+      .single<AdminRow>();
 
     if (error || !admin) {
       throw new UnauthorizedException('Invalid credentials');
@@ -138,13 +168,13 @@ export class AdminService {
     if (!challengeId)
       throw new UnauthorizedException('Login challenge is missing');
     const challengeHash = this.hashTokenId(challengeId);
-    const { data: reserved, error: reserveError } = await supabase.rpc(
+    const { data: reserved, error: reserveError } = (await supabase.rpc(
       'reserve_admin_2fa_attempt',
       {
         p_admin_id: adminId,
         p_challenge_hash: challengeHash,
       },
-    );
+    )) as RpcResult;
     if (reserveError)
       throw new InternalServerErrorException(
         'Failed to validate login challenge',
@@ -157,7 +187,7 @@ export class AdminService {
       .from('admins')
       .select('*')
       .eq('id', adminId)
-      .single();
+      .single<AdminRow>();
 
     const secret = admin ? this.readTotpSecret(admin) : null;
     if (!admin || !secret || Boolean(admin.is_2fa_enabled) === setup) {
@@ -186,7 +216,7 @@ export class AdminService {
       tokenType: 'admin-access',
       jti: tokenId,
     });
-    const { data: completed, error: completeError } = await supabase.rpc(
+    const { data: completed, error: completeError } = (await supabase.rpc(
       'complete_admin_2fa',
       {
         p_admin_id: adminId,
@@ -201,7 +231,7 @@ export class AdminService {
         p_session_hash: this.hashTokenId(tokenId),
         p_session_expires_at: expiresAt,
       },
-    );
+    )) as RpcResult;
     if (completeError)
       throw new InternalServerErrorException('Failed to complete 2FA');
     if (completed !== true)
@@ -251,7 +281,7 @@ export class AdminService {
 
     if (error) throw new InternalServerErrorException(error.message);
     return Promise.all(
-      (data || []).map(async (shop: any) => ({
+      ((data || []) as StoredShop[]).map(async (shop) => ({
         ...shop,
         business_permit_url: await this.supabaseService.createSignedStorageUrl(
           'permits',
@@ -276,7 +306,7 @@ export class AdminService {
       })
       .eq('id', shopId)
       .select()
-      .single();
+      .single<StoredShop>();
 
     if (error) throw new InternalServerErrorException(error.message);
 
@@ -288,7 +318,7 @@ export class AdminService {
     const supabase = this.supabaseService.getAdminClient();
     const passwordHash = await bcrypt.hash(plainPassword, 10);
 
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from('admins')
       .insert([{ email, password_hash: passwordHash, is_2fa_enabled: false }])
       .select();
@@ -314,10 +344,10 @@ export class AdminService {
 
     if (error) throw new InternalServerErrorException(error.message);
     return Promise.all(
-      (data || []).map(async (order: any) => ({
+      ((data || []) as DisputedOrder[]).map(async (order) => ({
         ...order,
         payment_receipts: await Promise.all(
-          (order.payment_receipts || []).map(async (receipt: any) => ({
+          (order.payment_receipts || []).map(async (receipt) => ({
             ...receipt,
             receipt_url: await this.supabaseService.createSignedStorageUrl(
               'receipts',
@@ -337,14 +367,30 @@ export class AdminService {
     confirmed?: boolean,
   ) {
     const supabase = this.supabaseService.getAdminClient();
-    const { data: owned, error } = await supabase.from('orders')
-      .select('id, state, shop_id').eq('id', orderId).single();
+    const { data: owned, error } = await supabase
+      .from('orders')
+      .select('id, state, shop_id')
+      .eq('id', orderId)
+      .single();
     if (error || !owned) throw new NotFoundException('Order not found.');
-    if (!['CANCELLED', 'REJECTED', 'EXPIRED', 'COMPLETED'].includes(owned.state)) {
-      const { data: shop, error: shopError } = await supabase.from('shops')
-        .select('id').eq('id', owned.shop_id).eq('verification_status', 'VERIFIED').single();
-      if (shopError || !shop) throw new ConflictException('The shop must be verified before authorizing production.');
-      await validateStoredOrderDocument(this.supabaseService, this.printableDocuments, orderId);
+    if (
+      !['CANCELLED', 'REJECTED', 'EXPIRED', 'COMPLETED'].includes(owned.state)
+    ) {
+      const { data: shop, error: shopError } = await supabase
+        .from('shops')
+        .select('id')
+        .eq('id', owned.shop_id)
+        .eq('verification_status', 'VERIFIED')
+        .single();
+      if (shopError || !shop)
+        throw new ConflictException(
+          'The shop must be verified before authorizing production.',
+        );
+      await validateStoredOrderDocument(
+        this.supabaseService,
+        this.printableDocuments,
+        orderId,
+      );
     }
     const order = await applyOrderDecision(
       this.supabaseService,
@@ -355,7 +401,8 @@ export class AdminService {
       { receiptId, confirmed },
     );
     return {
-      message: 'Payment verified. Eligible GCash orders are authorized for production.',
+      message:
+        'Payment verified. Eligible GCash orders are authorized for production.',
       state: order.state,
       order,
     };

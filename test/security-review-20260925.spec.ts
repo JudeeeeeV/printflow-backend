@@ -30,7 +30,7 @@ import request from 'supertest';
 function database(tables: Record<string, any[]>) {
   return {
     from(table: string) {
-      let predicates: Array<(row: any) => boolean> = [];
+      const predicates: Array<(row: any) => boolean> = [];
       let patch: any;
       let inserted: any;
       let columns = '*';
