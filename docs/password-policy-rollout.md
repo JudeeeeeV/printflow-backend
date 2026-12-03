@@ -1,0 +1,18 @@
+# Student and shop password rollout
+
+PrintFlow counts Unicode code points. Registration, recovery completion and authenticated changes validate 8 through 128 characters, including ASCII uppercase, lowercase, a digit and punctuation. Passwords are used exactly as entered. Microsoft and administrator credentials follow their respective authentication flows.
+
+## Deployment sequence
+
+1. In a development project, run the password policy migration before deploying the new backend. It takes a legacy password fingerprint snapshot and starts in compatibility mode. The fingerprint identifies existing provider hashes and is never returned to clients. Back up the project before rolling this into another environment.
+2. Configure the backend with a stable secret containing 32 cryptographically random bytes encoded as 64 hexadecimal characters in `PASSWORD_HMAC_KEY_1`. Set `PASSWORD_KEY_VERSION` to `1`. Configure `SUPABASE_ANON_KEY` for signup so hosted CAPTCHA and email confirmation still apply. Keep secret keys exclusively in the deployment secret store. Require email confirmation and retain the existing OTP, Microsoft and CAPTCHA settings.
+3. Deploy all backend instances, then the frontend. Signup and recovery completion call the PrintFlow API. Resend, OTP email verification and recovery email delivery still use Supabase. Configure hosted Auth to require a minimum of 8 and lower/upper letters, digits and symbols. Hosted settings must be applied separately from the tracked local configuration.
+4. Verify real email delivery, register both roles, reset and change a 128-character password, sign in with an existing account, and exercise Microsoft login, refresh, logout, the operator socket and agent pairing. Validate the account profile, role and current-password checks. Never capture passwords, OTPs, credentials or tokens in test evidence.
+5. Audit grants in the deployed project. Every authenticated user-facing table must have RLS with the restrictive session policy as well as its normal access policies. Review views, exposed definer functions, non-RLS tables and any added storage buckets for independent grants. Apply the session predicate to newly exposed surfaces. Resolve any access outside the approved session path before cutover.
+6. In the approved deployment window activate enforcement with `UPDATE printflow_private.password_rollout SET enforce = true WHERE singleton;`. Sessions issued by PrintFlow since the backend update survive cutover. Earlier sessions must sign in again. Confirm that a direct email enrollment and a direct-provider session cannot access PrintFlow, including after refresh. Reconnect existing sockets during deployment. Hosted verification is a separate release check.
+
+## Rotation and recovery
+
+Each managed account has a random credential context and a key version. To rotate, distribute a fresh `PASSWORD_HMAC_KEY_N` to **every** backend before switching the active version to N. New registrations, password changes and recoveries use that version. Existing accounts keep their own version until they change or recover their password. Do not remove an old key while its version exists in `printflow_private.managed_passwords`. Count descriptors by version during rotation without exporting credentials. Keep the keys in protected backups; losing a key requires password recovery for the affected accounts.
+
+Roll forward to a backend that can read every active version. A pre-policy backend cannot authenticate managed accounts. If an emergency requires temporarily reopening compatibility mode, limit the window and repeat the session, database grant and enrollment checks before reenabling enforcement.

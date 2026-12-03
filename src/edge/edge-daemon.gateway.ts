@@ -1,3 +1,4 @@
+import { sessionApproval } from '../auth/session-approval';
 import {
   ConnectedSocket,
   MessageBody,
@@ -238,6 +239,12 @@ export class EdgeDaemonGateway
       return;
     }
 
+    try {
+      await sessionApproval(supabase, token, user.id, 'check');
+    } catch {
+      client.disconnect(true);
+      return;
+    }
     const [
       { data: profile, error: profileError },
       { data: shop, error: shopError },
@@ -757,6 +764,11 @@ export class EdgeDaemonGateway
     } = await supabase.auth.getUser(token);
     if (authError || !user || user.id !== shopId) return false;
 
+    try {
+      await sessionApproval(supabase, token, user.id, 'check');
+    } catch {
+      return false;
+    }
     const [
       { data: profile, error: profileError },
       { data: shop, error: shopError },

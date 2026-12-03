@@ -1,3 +1,7 @@
+// These fixtures use opaque test tokens for approved sessions.
+jest.mock('./session-approval', () => ({
+  sessionApproval: jest.fn().mockResolvedValue(undefined),
+}));
 import { UnauthorizedException } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';

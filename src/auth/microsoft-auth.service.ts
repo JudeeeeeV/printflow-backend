@@ -1,3 +1,4 @@
+import { sessionApproval } from './session-approval';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createClient, type User } from '@supabase/supabase-js';
@@ -226,6 +227,12 @@ export class MicrosoftAuthService {
           if (nameError) throw new MicrosoftLoginError('failed');
         }
       }
+      await sessionApproval(
+        admin,
+        data.session.access_token,
+        user.id,
+        'approve',
+      );
       return {
         accessToken: data.session.access_token,
         refreshToken: data.session.refresh_token,

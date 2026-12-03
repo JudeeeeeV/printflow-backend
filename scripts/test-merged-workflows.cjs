@@ -63,6 +63,7 @@ async function main() {
   };
 
   try {
+    await db.exec(readFileSync('scripts/fixtures/supabase-auth.sql', 'utf8'));
     await db.exec(`
       create role anon; create role authenticated; create role service_role bypassrls;
       create type public.order_state as enum ('DRAFT','OPEN_INQUIRY','PROOF_APPROVED','AWAITING_PAYMENT',

@@ -13,6 +13,7 @@ import type {
   Request as ExpressRequest,
   Response as ExpressResponse,
 } from 'express';
+import { RegistrationDto, ResetPasswordDto } from './dto/password-flows.dto';
 import { AuthService } from './auth.service';
 import { TurnstileService } from './turnstile.service';
 import { LoginDto } from './dto/login.dto';
@@ -40,6 +41,18 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly turnstile: TurnstileService,
   ) {}
+
+  @Post('register')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async register(@Body() dto: RegistrationDto) {
+    return this.authService.register(dto);
+  }
+
+  @Post('reset-password')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
+  }
 
   @Get('login')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })

@@ -90,11 +90,13 @@ For `PGRST205` concerning `public.print_jobs`, confirm the project and migration
 
 ### Authentication and initial administrator
 
-The current frontend uses **Supabase Auth directly** for sign-up, email verification, and password recovery. Configure email/password authentication, delivery/SMTP, templates, and redirects in the development Supabase project. `supabase/EMAIL-OTP-SETUP.md` describes an older custom SMTP flow and is not the current runtime setup.
+PrintFlow validates new passwords through the backend during sign-up, recovery completion and password changes. The frontend uses Supabase Auth for confirmation codes, email verification and recovery emails. Configure email/password authentication, delivery/SMTP, templates, and redirects in the development Supabase project. `supabase/EMAIL-OTP-SETUP.md` describes an older custom SMTP flow and is not the current runtime setup.
 
 Optional CIT Microsoft sign-in additionally requires the Azure provider, institutional tenant, and backend callback described in [MICROSOFT_LOGIN.md](docs/MICROSOFT_LOGIN.md).
 
 A maintainer provisions the first administrator before portal login. `seed-admin.js` consumes `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (at least 12 characters); it is a database-writing maintenance utility, not an automatic installation step. Subsequent administrators use the protected administrator-management workflow. Login requires TOTP enrollment or verification. Do not publish credentials or TOTP enrollment material.
+
+See the [password policy rollout](docs/password-policy-rollout.md) for the required migration, credential keys, and session cutover.
 
 ## 6. Environment Variables
 
@@ -121,7 +123,7 @@ Keep secrets stable across redeployments. Replacing the TOTP encryption key with
 
 | Variable                                        | When used                                                                                                                                                                                                              |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SUPABASE_ANON_KEY`                             | Browser-safe project key used by the backend Microsoft OAuth client; required for that integration.                                                                                                                    |
+| `SUPABASE_ANON_KEY`                             | Publishable project key required for password registration and Microsoft sign-in.                                                                                                                    |
 | `MICROSOFT_TENANT_ID`, `MICROSOFT_CALLBACK_URL` | CIT tenant GUID and backend `/auth/microsoft/callback` URL for Microsoft login.                                                                                                                                        |
 | `TURNSTILE_SECRET_KEY`                          | Cloudflare verification for backend login; pair with the frontend site key and Supabase Auth CAPTCHA settings. Add it to local configuration when enabling CAPTCHA; it is referenced by `render.yaml` and the service. |
 | `ENABLE_AI_PERMIT_REVIEW`, `OPENAI_API_KEY`     | AI review is disabled by default. Enable only with approved privacy/provider configuration and a server-only API key.                                                                                                  |

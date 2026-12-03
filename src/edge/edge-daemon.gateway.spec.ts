@@ -1,3 +1,7 @@
+// These fixtures use opaque test tokens for approved sessions.
+jest.mock('../auth/session-approval', () => ({
+  sessionApproval: jest.fn().mockResolvedValue(undefined),
+}));
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { io, Socket } from 'socket.io-client';

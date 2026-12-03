@@ -9,6 +9,7 @@ async function main() {
  const scalar=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0];
  const rpc=(name,args)=>scalar('select public.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')',args);
  try {
+ await db.exec(readFileSync('scripts/fixtures/supabase-auth.sql', 'utf8'));
  await db.exec(`
       create role anon; create role authenticated; create role service_role bypassrls;
       create type public.order_state as enum ('DRAFT','OPEN_INQUIRY','PROOF_APPROVED','AWAITING_PAYMENT',

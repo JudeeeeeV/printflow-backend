@@ -1,3 +1,4 @@
+import { sessionApproval } from '../../auth/session-approval';
 import {
   CanActivate,
   ExecutionContext,
@@ -54,6 +55,8 @@ export class SupabaseAuthGuard implements CanActivate {
     if (error || !user) {
       throw new UnauthorizedException('Invalid or expired token');
     }
+
+    await sessionApproval(supabase, token, user.id, 'check');
 
     // Fetch user's role from the public.users table
     const { data: userProfile, error: profileError } = await supabase

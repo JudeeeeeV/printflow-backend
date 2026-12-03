@@ -49,10 +49,17 @@ export class SupabaseService implements OnModuleInit {
    * service-role client or later privileged database requests will execute as
    * that user instead of service_role.
    */
-  createSessionClient(): SupabaseClient {
+  createSessionClient(publicAuth = false): SupabaseClient {
+    const key = this.configService.get<string>(
+      publicAuth ? 'SUPABASE_ANON_KEY' : 'SUPABASE_SERVICE_ROLE_KEY',
+    );
+    if (!key)
+      throw new InternalServerErrorException(
+        'Auth client configuration unavailable.',
+      );
     return createClient<any, 'public'>(
       this.configService.get<string>('SUPABASE_URL')!,
-      this.configService.get<string>('SUPABASE_SERVICE_ROLE_KEY')!,
+      key,
       {
         auth: {
           autoRefreshToken: false,

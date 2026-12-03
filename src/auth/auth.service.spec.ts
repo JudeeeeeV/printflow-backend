@@ -1,3 +1,7 @@
+// These fixtures use opaque test tokens for approved sessions.
+jest.mock('./session-approval', () => ({
+  sessionApproval: jest.fn().mockResolvedValue(undefined),
+}));
 import { ServiceUnavailableException } from '@nestjs/common';
 import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { AuthService } from './auth.service';
@@ -29,6 +33,7 @@ describe('AuthService', () => {
       .fn()
       .mockResolvedValue({ data: [{ role: 'STUDENT' }], error: null });
     const profileClient = {
+      rpc: jest.fn().mockResolvedValue({ data: 'legacy', error: null }),
       from: jest
         .fn()
         .mockReturnValue({ select: jest.fn().mockReturnValue({ eq }) }),
@@ -64,7 +69,9 @@ describe('AuthService', () => {
     });
     const service = new AuthService({
       createSessionClient,
-      getAdminClient: jest.fn(),
+      getAdminClient: () => ({
+        rpc: async () => ({ data: 'legacy', error: null }),
+      }),
     } as unknown as SupabaseService);
 
     await expect(
@@ -91,7 +98,9 @@ describe('AuthService', () => {
       });
       const service = new AuthService({
         createSessionClient,
-        getAdminClient: jest.fn(),
+        getAdminClient: () => ({
+          rpc: async () => ({ data: 'legacy', error: null }),
+        }),
       } as unknown as SupabaseService);
 
       await expect(

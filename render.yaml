@@ -20,6 +20,10 @@ services:
         sync: false
       - key: MICROSOFT_CALLBACK_URL
         sync: false
+      - key: PASSWORD_KEY_VERSION
+        value: "1"
+      - key: PASSWORD_HMAC_KEY_1
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: AGENT_JWT_SECRET

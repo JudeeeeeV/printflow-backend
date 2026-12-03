@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
   ServiceUnavailableException,
   Logger,
+  HttpException,
 } from '@nestjs/common';
 import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -15,6 +16,16 @@ import {
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+
+import { randomUUID } from 'node:crypto';
+import {
+  credentialForLogin,
+  derivePassword,
+  newCredential,
+  validateNewPassword,
+} from './password-credentials';
+import { sessionApproval } from './session-approval';
+import { RegistrationDto, ResetPasswordDto } from './dto/password-flows.dto';
 
 interface ProfileNames {
   first_name: string | null;
@@ -54,6 +65,94 @@ export class AuthService {
     return { firstName: data.first_name, lastName: data.last_name };
   }
 
+  async register(dto: RegistrationDto) {
+    validateNewPassword(dto.password);
+    if (dto.role === 'Print Shop' && !dto.shopName?.trim())
+      throw new BadRequestException('Enter a shop name.');
+    const descriptor = newCredential();
+    const password = derivePassword(dto.password, descriptor);
+    const ticket = randomUUID();
+    const email = dto.email.trim().toLowerCase();
+    const { error: preparationError } = await this.supabaseService
+      .getAdminClient()
+      .rpc('pf_prepare_signup', {
+        login_email: email,
+        ticket,
+        descriptor,
+      });
+    if (preparationError)
+      throw new ServiceUnavailableException('Registration unavailable.');
+    const { error } = await this.supabaseService
+      .createSessionClient(true)
+      .auth.signUp({
+        email,
+        password,
+        options: {
+          captchaToken: dto.captchaToken,
+          data: {
+            pf_ticket: ticket,
+            role: dto.role === 'Print Shop' ? 'CLERK' : 'STUDENT',
+            first_name: dto.firstName.trim(),
+            last_name: dto.lastName.trim(),
+            shop_name: dto.shopName?.trim(),
+          },
+        },
+      });
+    if (error?.code === 'captcha_failed')
+      throw new BadRequestException(
+        'The security check failed. Please complete it again.',
+      );
+    if (error)
+      throw new HttpException(
+        error.status === 429
+          ? 'Please wait before requesting another email.'
+          : 'Could not send the confirmation email.',
+        error.status === 429 ? 429 : 400,
+      );
+    return { requiresEmailVerification: true, email };
+  }
+
+  private async replacePassword(
+    id: string,
+    credential: { password: string; app_metadata: { pf_credential: string } },
+  ) {
+    const { error } = await this.supabaseService
+      .getAdminClient()
+      .auth.admin.updateUserById(id, credential);
+    if (error)
+      throw new ServiceUnavailableException(
+        'Could not save your new password.',
+      );
+  }
+
+  private replacementCredential(password: string) {
+    const descriptor = newCredential();
+    return {
+      password: derivePassword(password, descriptor),
+      app_metadata: { pf_credential: descriptor },
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    validateNewPassword(dto.password);
+    // Check key availability before consuming the recovery code.
+    const credential = this.replacementCredential(dto.password);
+    const client = this.supabaseService.createSessionClient();
+    const { data, error } = await client.auth.verifyOtp({
+      email: dto.email,
+      token: dto.code,
+      type: 'recovery',
+    });
+    if (error || !data.user || !data.session)
+      throw new BadRequestException('The recovery code is invalid or expired.');
+    try {
+      await this.replacePassword(data.user.id, credential);
+    } finally {
+      await client.auth.signOut({ scope: 'local' });
+    }
+    return { success: true };
+  }
+
   async login(loginDto: LoginDto) {
     const { email, password } = loginDto;
     const supabase = this.supabaseService.createSessionClient();
@@ -62,7 +161,11 @@ export class AuthService {
     try {
       authResult = await supabase.auth.signInWithPassword({
         email,
-        password,
+        password: await credentialForLogin(
+          this.supabaseService.getAdminClient(),
+          email,
+          password,
+        ),
       });
     } catch (error) {
       if (isAuthRetryableFetchError(error)) {
@@ -115,6 +218,12 @@ export class AuthService {
       throw new UnauthorizedException('Unable to establish a session');
     }
 
+    await sessionApproval(
+      this.supabaseService.getAdminClient(),
+      authData.session.access_token,
+      authData.user.id,
+      'approve',
+    );
     return {
       accessToken: authData.session.access_token,
       refreshToken: authData.session.refresh_token,
@@ -149,6 +258,12 @@ export class AuthService {
     ) {
       throw new UnauthorizedException('Session refresh failed');
     }
+    await sessionApproval(
+      this.supabaseService.getAdminClient(),
+      data.session.access_token,
+      data.user.id,
+      'check',
+    );
     const { data: profile, error: profileError } = await this.supabaseService
       .getAdminClient()
       .from('users')
@@ -176,6 +291,10 @@ export class AuthService {
 
   async logout(accessToken?: string): Promise<void> {
     if (!accessToken) return;
+    const admin = this.supabaseService.getAdminClient();
+    const { data } = await admin.auth.getUser(accessToken);
+    if (data.user)
+      await sessionApproval(admin, accessToken, data.user.id, 'revoke');
     await this.supabaseService
       .getAdminClient()
       .auth.admin.signOut(accessToken, 'local')
@@ -184,6 +303,7 @@ export class AuthService {
   async changePassword(userId: string, dto: ChangePasswordDto) {
     const supabase = this.supabaseService.getAdminClient();
 
+    validateNewPassword(dto.newPassword);
     // 1. Fetch user's email to verify current password via signIn
     const { data: user, error: userError } =
       await supabase.auth.admin.getUserById(userId);
@@ -198,25 +318,27 @@ export class AuthService {
     }
 
     // 2. Verify current password
-    const { error: signInError } = await this.supabaseService
-      .createSessionClient()
-      .auth.signInWithPassword({
-        email: user.user.email,
-        password: dto.currentPassword,
-      });
+    const verifier = this.supabaseService.createSessionClient();
+    const { error: signInError } = await verifier.auth.signInWithPassword({
+      email: user.user.email,
+      password: await credentialForLogin(
+        supabase,
+        user.user.email,
+        dto.currentPassword,
+      ),
+    });
 
     if (signInError) {
       throw new BadRequestException('Incorrect current password.');
     }
 
-    // 3. Update to new password
-    const { error: updateError } = await supabase.auth.admin.updateUserById(
-      userId,
-      { password: dto.newPassword },
-    );
-
-    if (updateError) {
-      throw new InternalServerErrorException('Failed to update password.');
+    try {
+      await this.replacePassword(
+        userId,
+        this.replacementCredential(dto.newPassword),
+      );
+    } finally {
+      await verifier.auth.signOut({ scope: 'local' });
     }
 
     return { success: true, message: 'Password updated successfully.' };
