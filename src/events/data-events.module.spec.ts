@@ -15,9 +15,8 @@ describe('DataEventsModule dependency graph', () => {
     process.env.JWT_SECRET = 'test-jwt-secret-with-at-least-32-characters';
 
     try {
-      const { AppModule } = jest.requireActual<typeof import('../app.module')>(
-        '../app.module',
-      );
+      const { AppModule } =
+        jest.requireActual<typeof import('../app.module')>('../app.module');
       const moduleRef = await Test.createTestingModule({
         imports: [AppModule],
       }).compile();

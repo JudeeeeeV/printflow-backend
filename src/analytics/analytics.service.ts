@@ -11,11 +11,26 @@ interface OrderStatus {
   payment_status?: string | null;
 }
 
+interface AnalyticsOrder extends OrderStatus {
+  id: string;
+  total: number | string | null;
+  created_at: string;
+  client_id: string;
+  page_count: number | null;
+  paper_size: string | null;
+  print_color_mode: string | null;
+  payment_method?: string | null;
+  acceptance_status?: string | null;
+  assets: Array<{ file_url: string | null }> | null;
+}
+
 const isPaid = (order: OrderStatus): boolean =>
   order.payment_status === 'VERIFIED' || order.payment_status === 'COLLECTED';
 
 const isActive = (order: OrderStatus): boolean =>
-  !['DRAFT', 'CANCELLED', 'REJECTED', 'EXPIRED', 'COMPLETED'].includes(order.state);
+  !['DRAFT', 'CANCELLED', 'REJECTED', 'EXPIRED', 'COMPLETED'].includes(
+    order.state,
+  );
 
 @Injectable()
 export class AnalyticsService {
@@ -59,7 +74,7 @@ export class AnalyticsService {
       throw new InternalServerErrorException('Failed to fetch analytics data');
     }
 
-    const allOrders = orders || [];
+    const allOrders = (orders || []) as AnalyticsOrder[];
 
     // State classifications. Only a recorded handover completes an order;
     // reprints are attempts on the same order, so they never add orders,

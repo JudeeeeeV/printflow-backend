@@ -16,7 +16,7 @@ import { ShopsService } from './shops.service';
 import { SupabaseAuthGuard } from '../iam/guards/supabase-auth.guard';
 import { RolesGuard } from '../iam/guards/roles.guard';
 import { Roles } from '../iam/decorators/roles.decorator';
-import type { Request } from 'express';
+import type { AuthenticatedRequest } from '../iam/authenticated-request';
 import {
   DOCUMENT_MIME_TYPES,
   IMAGE_MIME_TYPES,
@@ -40,8 +40,8 @@ export class ShopsController {
   @Get('me')
   @UseGuards(SupabaseAuthGuard, RolesGuard)
   @Roles('CLERK', 'MANAGER')
-  async getMyShop(@Req() req: Request) {
-    const userId = (req as any).user.id;
+  async getMyShop(@Req() req: AuthenticatedRequest) {
+    const userId = req.user.id;
     return this.shopsService.getShopById(userId);
   }
 
@@ -49,8 +49,11 @@ export class ShopsController {
   @UseGuards(SupabaseAuthGuard, RolesGuard)
   @Roles('CLERK', 'MANAGER')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
-  async updateMyShop(@Req() req: Request, @Body() body: UpdateShopDto) {
-    const userId = (req as any).user.id;
+  async updateMyShop(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: UpdateShopDto,
+  ) {
+    const userId = req.user.id;
     return this.shopsService.updateShop(userId, body);
   }
 
@@ -65,7 +68,7 @@ export class ShopsController {
     }),
   )
   async uploadShopPhoto(
-    @Req() req: Request & { user: { id: string } },
+    @Req() req: AuthenticatedRequest,
     @UploadedFile() file: Express.Multer.File,
   ) {
     if (!file) throw new BadRequestException('Shop photo is required.');
@@ -83,14 +86,14 @@ export class ShopsController {
     ),
   )
   async verifyPermit(
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
     @UploadedFile() file: Express.Multer.File,
   ) {
     if (!file) {
       throw new BadRequestException('Permit file is required');
     }
 
-    const userId = (req as any).user.id;
+    const userId = req.user.id;
     return this.shopsService.verifyPermit(userId, file);
   }
 
@@ -105,14 +108,14 @@ export class ShopsController {
     ),
   )
   async uploadGcashQr(
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
     @UploadedFile() file: Express.Multer.File,
   ) {
     if (!file) {
       throw new BadRequestException('QR Code file is required');
     }
 
-    const userId = (req as any).user.id;
+    const userId = req.user.id;
     return this.shopsService.uploadGcashQr(userId, file);
   }
 
@@ -120,7 +123,7 @@ export class ShopsController {
   @UseGuards(SupabaseAuthGuard, RolesGuard)
   @Roles('CLERK', 'MANAGER')
   @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
-  async removeGcashQr(@Req() req: Request & { user: { id: string } }) {
+  async removeGcashQr(@Req() req: AuthenticatedRequest) {
     return this.shopsService.removeGcashQr(req.user.id);
   }
 }

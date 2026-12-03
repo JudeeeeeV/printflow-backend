@@ -35,7 +35,10 @@ describe('Auth dual-token & cookie fallback', () => {
       }),
       logout: jest.fn().mockResolvedValue(undefined),
     };
-    controller = new AuthController(authService as AuthService, { assertHuman: jest.fn() } as never);
+    controller = new AuthController(
+      authService as AuthService,
+      { assertHuman: jest.fn() } as never,
+    );
   });
 
   it('login returns token and refreshToken even in production', async () => {
@@ -88,9 +91,7 @@ describe('Auth dual-token & cookie fallback', () => {
   it('GET /auth/login redirects to frontend auth page', () => {
     const res = mockResponse();
     controller.loginPage(res);
-    expect(res.redirect).toHaveBeenCalledWith(
-      expect.stringMatching(/\/auth$/),
-    );
+    expect(res.redirect).toHaveBeenCalledWith(expect.stringMatching(/\/auth$/));
   });
 
   it('SupabaseAuthGuard accepts query param token for SSE', async () => {

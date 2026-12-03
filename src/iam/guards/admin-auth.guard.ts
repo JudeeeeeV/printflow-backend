@@ -78,7 +78,7 @@ export class AdminAuthGuard implements CanActivate {
 
       {
         const tokenIdHash = createHash('sha256')
-          .update(payload.jti!, 'utf8')
+          .update(payload.jti, 'utf8')
           .digest('hex');
         const { data: session, error: sessionError } =
           await this.supabaseService

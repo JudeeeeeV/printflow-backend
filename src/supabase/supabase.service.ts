@@ -25,7 +25,7 @@ export class SupabaseService implements OnModuleInit {
         'Supabase URL or Key is missing from environment variables.',
       );
     } else {
-      this.supabase = createClient(supabaseUrl, supabaseKey, {
+      this.supabase = createClient<any, 'public'>(supabaseUrl, supabaseKey, {
         auth: {
           autoRefreshToken: false,
           persistSession: false,
@@ -50,7 +50,7 @@ export class SupabaseService implements OnModuleInit {
    * that user instead of service_role.
    */
   createSessionClient(): SupabaseClient {
-    return createClient(
+    return createClient<any, 'public'>(
       this.configService.get<string>('SUPABASE_URL')!,
       this.configService.get<string>('SUPABASE_SERVICE_ROLE_KEY')!,
       {

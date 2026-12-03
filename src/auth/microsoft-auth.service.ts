@@ -201,7 +201,11 @@ export class MicrosoftAuthService {
         .from('users')
         .select('role, first_name, last_name')
         .eq('id', user.id)
-        .single<{ role: string; first_name: string | null; last_name: string | null }>();
+        .single<{
+          role: string;
+          first_name: string | null;
+          last_name: string | null;
+        }>();
       if (
         profileError ||
         !profile ||
@@ -214,8 +218,11 @@ export class MicrosoftAuthService {
         // Fill missing fields only; settings edits must survive later logins.
         for (const field of ['first_name', 'last_name'] as const) {
           if (profile[field]) continue;
-          const { error: nameError } = await admin.from('users')
-            .update({ [field]: name[field] }).eq('id', user.id).is(field, null);
+          const { error: nameError } = await admin
+            .from('users')
+            .update({ [field]: name[field] })
+            .eq('id', user.id)
+            .is(field, null);
           if (nameError) throw new MicrosoftLoginError('failed');
         }
       }

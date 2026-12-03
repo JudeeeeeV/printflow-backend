@@ -19,10 +19,12 @@ function IsPrice() {
   return ValidateBy({
     name: 'isPrice',
     validator: {
-      validate: (value: unknown) => typeof value === 'number'
-        && /^\d+(?:\.\d{1,2})?$/.test(String(value))
-        && Number.isSafeInteger(Math.round(value * 100)),
-      defaultMessage: () => '$property must be a nonnegative price with up to two decimal places',
+      validate: (value: unknown) =>
+        typeof value === 'number' &&
+        /^\d+(?:\.\d{1,2})?$/.test(String(value)) &&
+        Number.isSafeInteger(Math.round(value * 100)),
+      defaultMessage: () =>
+        '$property must be a nonnegative price with up to two decimal places',
     },
   });
 }

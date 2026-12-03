@@ -9,6 +9,7 @@ import {
 import { AnalyticsService } from './analytics.service';
 import { SupabaseAuthGuard } from '../iam/guards/supabase-auth.guard';
 import { RolesGuard } from '../iam/guards/roles.guard';
+import type { AuthenticatedRequest } from '../iam/authenticated-request';
 import { Roles } from '../iam/decorators/roles.decorator';
 
 @Controller('analytics')
@@ -19,7 +20,7 @@ export class AnalyticsController {
   @Get()
   @Roles('CLERK')
   async getAnalytics(
-    @Req() req: any,
+    @Req() req: Partial<AuthenticatedRequest>,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {

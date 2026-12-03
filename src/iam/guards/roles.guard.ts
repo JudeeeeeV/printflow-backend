@@ -5,6 +5,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import type { AuthenticatedRequest } from '../authenticated-request';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 
 @Injectable()
@@ -21,7 +22,9 @@ export class RolesGuard implements CanActivate {
       return true; // No roles required, allow access
     }
 
-    const { user } = context.switchToHttp().getRequest();
+    const { user } = context
+      .switchToHttp()
+      .getRequest<Partial<AuthenticatedRequest>>();
 
     if (!user || !user.role) {
       throw new ForbiddenException('User role not found');

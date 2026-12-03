@@ -44,8 +44,7 @@ export class AuthController {
   @Get('login')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   loginPage(@Response() response: ExpressResponse) {
-    const frontendUrl =
-      process.env.FRONTEND_URL || 'http://localhost:5173';
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     return response.redirect(`${frontendUrl}/auth`);
   }
 
@@ -136,7 +135,10 @@ export class AuthController {
 
   @Patch('profile')
   @UseGuards(SupabaseAuthGuard)
-  updateProfile(@Request() req: AuthenticatedRequest, @Body() dto: UpdateProfileDto) {
+  updateProfile(
+    @Request() req: AuthenticatedRequest,
+    @Body() dto: UpdateProfileDto,
+  ) {
     return this.authService.updateProfile(req.user.id, dto);
   }
 }
