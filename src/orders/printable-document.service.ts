@@ -12,16 +12,26 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  concatTransformationMatrix,
   degrees,
+  drawObject,
   EncryptedPDFError,
   PDFDocument,
   type PDFEmbeddedPage,
+  popGraphicsState,
+  pushGraphicsState,
 } from 'pdf-lib';
-import sharp from 'sharp';
+import { embedUploadedImage } from './image-pdf';
 import { DOCX_MIME_TYPE } from '../common/upload-security';
 
 const execFileAsync = promisify(execFile);
 const OFFICE_TIMEOUT_MS = 120_000;
+// Copies the document's JPEG pictures as they are. Recompressing them lowers
+// print quality and takes most of the conversion time.
+const LIBREOFFICE_PDF_EXPORT = `pdf:writer_pdf_Export:${JSON.stringify({
+  ReduceImageResolution: { type: 'boolean', value: 'false' },
+  Quality: { type: 'long', value: '100' },
+})}`;
 const PRINT_MARGIN_POINTS = 18;
 const MAX_PDF_PAGES = positiveInteger('MAX_PDF_PAGES', 1_000);
 const MAX_IMAGE_PIXELS = positiveInteger('MAX_IMAGE_PIXELS', 75_000_000);
@@ -186,6 +196,15 @@ export class PrintableDocumentService {
       }
 
       const output = await PDFDocument.create();
+      // Embedded together so pictures and fonts shared between pages are stored
+      // once. One call per page copies them again for every page.
+      const drawnPages = sourcePages.filter((page) => page.node.Contents());
+      const embeddedPages = new Map(
+        (await output.embedPages(drawnPages)).map((page, index) => [
+          drawnPages[index],
+          page,
+        ]),
+      );
       for (const sourcePage of sourcePages) {
         const rotation = this.normalizedRotation(
           sourcePage.getRotation().angle,
@@ -201,9 +220,9 @@ export class PrintableDocumentService {
             : sourceWidth > sourceHeight,
         );
         const page = output.addPage([pageWidth, pageHeight]);
-        if (!sourcePage.node.Contents()) continue;
+        const embeddedPage = embeddedPages.get(sourcePage);
+        if (!embeddedPage) continue;
 
-        const embeddedPage = await output.embedPage(sourcePage);
         const availableWidth = pageWidth - PRINT_MARGIN_POINTS * 2;
         const availableHeight = pageHeight - PRINT_MARGIN_POINTS * 2;
         const scale = Math.min(
@@ -244,13 +263,8 @@ export class PrintableDocumentService {
     orientation?: PrintOrientation,
   ): Promise<PrintableDocument> {
     try {
-      const normalizedImage = sharp(buffer, {
-        failOn: 'error',
-        limitInputPixels: MAX_IMAGE_PIXELS,
-      }).rotate();
-      const png = await normalizedImage.png().toBuffer();
       const pdf = await PDFDocument.create();
-      const image = await pdf.embedPng(png);
+      const image = await embedUploadedImage(pdf, buffer, MAX_IMAGE_PIXELS);
       const [pageWidth, pageHeight] = this.orientedPaperSize(
         paperSize,
         orientation ? orientation === 'LANDSCAPE' : image.width > image.height,
@@ -264,12 +278,20 @@ export class PrintableDocumentService {
       );
       const width = image.width * scale;
       const height = image.height * scale;
-      page.drawImage(image, {
-        x: (pageWidth - width) / 2,
-        y: (pageHeight - height) / 2,
-        width,
-        height,
-      });
+      const name = page.node.newXObject('Image', image.ref);
+      page.pushOperators(
+        pushGraphicsState(),
+        concatTransformationMatrix(
+          width,
+          0,
+          0,
+          height,
+          (pageWidth - width) / 2,
+          (pageHeight - height) / 2,
+        ),
+        drawObject(name),
+        popGraphicsState(),
+      );
 
       const outputBuffer = Buffer.from(await pdf.save());
       this.assertNormalizedSize(outputBuffer);
@@ -309,7 +331,7 @@ export class PrintableDocumentService {
         '--norestore',
         `-env:UserInstallation=${pathToFileURL(profilePath).href}`,
         '--convert-to',
-        'pdf:writer_pdf_Export',
+        LIBREOFFICE_PDF_EXPORT,
         '--outdir',
         workingDirectory,
         inputPath,

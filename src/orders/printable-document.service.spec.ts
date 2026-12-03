@@ -9,11 +9,12 @@ import {
   degrees,
   PDFArray,
   PDFDocument,
+  PDFName,
   PDFRawStream,
 } from 'pdf-lib';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 import sharp from 'sharp';
 import { DOCX_MIME_TYPE } from '../common/upload-security';
 import {
@@ -313,6 +314,120 @@ describe('PrintableDocumentService', () => {
       expect(pdf.getPage(0).getSize().height).toBeCloseTo(595.28, 1);
     },
   );
+
+  describe('picture conversion', () => {
+    const picture = () =>
+      sharp({
+        create: { width: 90, height: 60, channels: 3, background: '#0f62fe' },
+      });
+    const embedded = async (mimetype: string, buffer: Buffer) => {
+      const result = await service.normalize(upload(mimetype, buffer), 'A4');
+      const pdf = await PDFDocument.load(result.buffer);
+      const images = pdf.context
+        .enumerateIndirectObjects()
+        .map(([, object]) => object)
+        .filter(
+          (object): object is PDFRawStream =>
+            object instanceof PDFRawStream &&
+            object.dict.get(PDFName.of('Subtype')) === PDFName.of('Image'),
+        );
+      expect(images).toHaveLength(1);
+      return { pdf, image: images[0] };
+    };
+
+    it('copies an upright JPEG unchanged but removes its EXIF data', async () => {
+      const source = await picture()
+        .withExif({ IFD0: { Artist: 'Private Name' } })
+        .jpeg()
+        .toBuffer();
+      expect(source.includes('Private Name')).toBe(true);
+      const { image } = await embedded('image/jpeg', source);
+      const stored = Buffer.from(image.getContents());
+      expect(stored.includes('Private Name')).toBe(false);
+      const pixels = (buffer: Buffer) => sharp(buffer).raw().toBuffer();
+      expect((await pixels(stored)).equals(await pixels(source))).toBe(true);
+    });
+
+    it('turns a phone photo upright before choosing the page direction', async () => {
+      const source = await picture()
+        .withMetadata({ orientation: 6 })
+        .jpeg()
+        .toBuffer();
+      const { pdf, image } = await embedded('image/jpeg', source);
+      const stored = await sharp(Buffer.from(image.getContents())).metadata();
+      expect([stored.width, stored.height]).toEqual([60, 90]);
+      expect(pdf.getPage(0).getHeight()).toBeGreaterThan(
+        pdf.getPage(0).getWidth(),
+      );
+    });
+
+    it('keeps a transparent PNG lossless on a white background', async () => {
+      const source = await sharp({
+        create: {
+          width: 90,
+          height: 60,
+          channels: 4,
+          background: { r: 0, g: 0, b: 0, alpha: 0 },
+        },
+      })
+        .png()
+        .toBuffer();
+      const { image } = await embedded('image/png', source);
+      const rows = inflateSync(image.getContents());
+      expect(rows).toHaveLength(60 * (1 + 90 * 3));
+      expect(rows.subarray(1, 4)).toEqual(Buffer.from([255, 255, 255]));
+    });
+
+    it('rejects a JPEG that ends early', async () => {
+      const noisy = await sharp({
+        create: {
+          width: 300,
+          height: 300,
+          channels: 3,
+          background: '#808080',
+          noise: { type: 'gaussian', mean: 128, sigma: 40 },
+        },
+      })
+        .jpeg()
+        .toBuffer();
+      await expect(
+        service.normalize(
+          upload('image/jpeg', noisy.subarray(0, noisy.length / 2)),
+          'A4',
+        ),
+      ).rejects.toThrow('The uploaded image is invalid');
+    });
+  });
+
+  it('stores a picture shared by many pages only once', async () => {
+    const source = await PDFDocument.create();
+    const shared = await source.embedJpg(
+      new Uint8Array(
+        await sharp({
+          create: {
+            width: 400,
+            height: 400,
+            channels: 3,
+            background: '#808080',
+            noise: { type: 'gaussian', mean: 128, sigma: 40 },
+          },
+        })
+          .jpeg()
+          .toBuffer(),
+      ),
+    );
+    for (let index = 0; index < 12; index += 1)
+      source.addPage().drawImage(shared);
+    source.addPage(); // A blank page must stay in place.
+    const buffer = Buffer.from(await source.save());
+    const result = await service.normalize(
+      upload('application/pdf', buffer),
+      'A4',
+    );
+    expect(result.pageCount).toBe(13);
+    expect((await PDFDocument.load(result.buffer)).getPageCount()).toBe(13);
+    expect(result.buffer.length).toBeLessThan(buffer.length * 1.5);
+  });
 
   it('distinguishes excessive image dimensions from an unreadable file', async () => {
     const image = await sharp({
