@@ -10,6 +10,7 @@ import { TotpEncryptionService } from './totp-encryption.service';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminAuditInterceptor } from './admin-audit.interceptor';
 import { AdminTotpMigrationService } from './admin-totp-migration.service';
+import { ShopRejectionEmailService } from './shop-rejection-email.service';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { AdminTotpMigrationService } from './admin-totp-migration.service';
     AdminAuditService,
     AdminAuditInterceptor,
     AdminTotpMigrationService,
+    ShopRejectionEmailService,
   ],
   exports: [JwtModule],
 })

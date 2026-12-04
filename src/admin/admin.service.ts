@@ -17,6 +17,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { PrintableDocumentService } from '../orders/printable-document.service';
 import { validateStoredOrderDocument } from '../orders/stored-order-document';
 import { applyOrderDecision } from '../orders/payment-workflow';
+import { VerifyShopDto } from './dto/verify-shop.dto';
 
 /** supabase-js types RPC results as `any`. */
 interface RpcResult {
@@ -37,6 +38,12 @@ export interface StoredShop {
   id: string;
   business_permit_url: string | null;
   [column: string]: unknown;
+}
+
+function permitVersion(path: string | null): string {
+  return createHash('sha256')
+    .update(path ?? '')
+    .digest('hex');
 }
 
 interface DisputedOrder {
@@ -283,6 +290,7 @@ export class AdminService {
     return Promise.all(
       ((data || []) as StoredShop[]).map(async (shop) => ({
         ...shop,
+        submission_version: permitVersion(shop.business_permit_url),
         business_permit_url: await this.supabaseService.createSignedStorageUrl(
           'permits',
           shop.business_permit_url,
@@ -292,26 +300,57 @@ export class AdminService {
     );
   }
 
-  async verifyShop(
-    shopId: string,
-    status: 'VERIFIED' | 'REJECTED',
-    reason?: string,
-  ) {
+  async verifyShop(shopId: string, decision: VerifyShopDto) {
+    const { status, submissionVersion } = decision;
+    const reason = status === 'REJECTED' ? decision.reason?.trim() : null;
+    if (
+      status === 'REJECTED' &&
+      (!reason || Array.from(reason).length > 1000)
+    ) {
+      throw new BadRequestException(
+        'Enter a rejection reason of 1–1,000 characters.',
+      );
+    }
+
     const supabase = this.supabaseService.getAdminClient();
-    const { data, error } = await supabase
+    const { data: shop, error: lookupError } = await supabase
       .from('shops')
-      .update({
-        verification_status: status,
-        ai_reasoning: reason || null, // overwrite with human reason if needed
-      })
+      .select('business_permit_url')
       .eq('id', shopId)
-      .select()
-      .single<StoredShop>();
+      .eq('verification_status', 'PENDING_REVIEW')
+      .maybeSingle<Pick<StoredShop, 'business_permit_url'>>();
+    if (lookupError) {
+      throw new InternalServerErrorException(
+        'Could not load the pending application.',
+      );
+    }
+    if (
+      !shop ||
+      permitVersion(shop.business_permit_url) !== submissionVersion
+    ) {
+      throw new ConflictException(
+        'The application changed. Refresh and review the current submission.',
+      );
+    }
 
-    if (error) throw new InternalServerErrorException(error.message);
-
-    // If verified, maybe create a user for them? The shop owner already has a user account linked.
-    return data;
+    const result = await supabase.rpc('review_shop_application', {
+      p_shop_id: shopId,
+      p_permit: shop.business_permit_url,
+      p_status: status,
+      p_reason: reason ?? null,
+    });
+    const saved: unknown = result.data;
+    if (result.error) {
+      throw new InternalServerErrorException(
+        'Could not save the application decision.',
+      );
+    }
+    if (saved !== true) {
+      throw new ConflictException(
+        'The application changed. Refresh and review the current submission.',
+      );
+    }
+    return { verification_status: status, email_queued: status === 'REJECTED' };
   }
 
   async addAdmin(email: string, plainPassword: string) {

@@ -116,7 +116,7 @@ export class AdminController {
   @Post('shops/:id/verify')
   @UseGuards(AdminAuthGuard)
   async verifyShop(@Param('id') shopId: string, @Body() body: VerifyShopDto) {
-    return this.adminService.verifyShop(shopId, body.status, body.reason);
+    return this.adminService.verifyShop(shopId, body);
   }
 
   @Post('add')
