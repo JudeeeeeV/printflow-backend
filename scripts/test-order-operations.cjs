@@ -156,9 +156,18 @@ async function main() {
     assert.equal(submitted.result.state, 'OPEN_INQUIRY');
     assert.equal(submitted.result.order.order_name, 'Final');
     assert.equal((await claim(submit, 'SUBMIT_DRAFT', draftId)).outcome, 'succeeded');
-    const again = randomUUID();
-    const againClaim = await claim(again, 'SUBMIT_DRAFT', draftId);
-    await assert.rejects(() => commit(again, againClaim.generation, { message: 'x' }), (e) => e.code === 'PF002');
+    for (const action of ['UPDATE_DRAFT', 'SUBMIT_DRAFT']) {
+      const postSubmissionKey = randomUUID();
+      const postSubmissionClaim = await claim(postSubmissionKey, action, draftId);
+      await assert.rejects(() => commit(postSubmissionKey, postSubmissionClaim.generation, {
+        message: 'Unexpected update',
+        expectedVersion: Number(submitted.result.order.draft_version),
+        order: { payment_method: 'CASH_ON_PICKUP' },
+        asset: { ...asset, path: 'unreviewed.pdf' },
+      }), (error) => error.code === 'PF002');
+    }
+    assert.equal(await scalar('select payment_method from public.orders where id=$1', [draftId]), 'GCASH');
+    assert.equal(await scalar('select file_url from public.assets where order_id=$1', [draftId]), 'new.pdf');
 
     // A draft owned by someone else is invisible.
     const foreign = randomUUID();
