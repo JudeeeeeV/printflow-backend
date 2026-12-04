@@ -107,6 +107,11 @@ interface DraftRow {
   draft_version?: number;
 }
 
+interface DraftFile {
+  file_url: string | null;
+  source_path?: string | null;
+}
+
 type ListedAttempt = Pick<PrintAttemptRow, 'status' | 'resolved_at'> & {
   attempt_number: number | null;
 };
@@ -836,21 +841,59 @@ export class OrdersService {
 
   async deleteDraft(userId: string, draftId: string) {
     const supabase = this.supabaseService.getAdminClient();
+    const { data: draft } = await supabase
+      .from('orders')
+      .select('id, assets(*)')
+      .eq('id', draftId)
+      .eq('client_id', userId)
+      .eq('state', 'DRAFT')
+      .maybeSingle<{ assets: DraftFile[] | null }>();
 
-    const { error: deleteError } = await supabase
+    const { data: deleted, error: deleteError } = await supabase
       .from('orders')
       .delete()
       .eq('id', draftId)
       .eq('client_id', userId)
-      .eq('state', 'DRAFT'); // Ensure only drafts can be deleted via this method
+      .eq('state', 'DRAFT') // Ensure only drafts can be deleted via this method
+      .select('id');
 
     if (deleteError) {
       throw new InternalServerErrorException(
         'Failed to delete draft: ' + deleteError.message,
       );
     }
+    // A draft submitted in the meantime was not deleted and keeps its document.
+    if (deleted?.length) await this.removeDraftFiles(assets || []);
 
     return { message: 'Draft deleted successfully' };
+  }
+
+  /** Deletes a removed draft's documents, except any another order still uses. */
+  private async removeDraftFiles(files: DraftFile[]) {
+    const stored = [
+      ...new Set(
+        files
+          .flatMap((file) => [file.file_url, file.source_path])
+          .filter((path): path is string => Boolean(path)),
+      ),
+    ];
+    if (!stored.length) return;
+    const supabase = this.supabaseService.getAdminClient();
+    const { data: shared, error } = await supabase
+      .from('assets')
+      .select('id')
+      .in('file_url', stored)
+      .limit(1);
+    if (!error && shared?.length) return;
+    const paths = stored
+      .map((path) => this.supabaseService.storagePath(path, 'assets'))
+      .filter(Boolean);
+    const { error: removeError } =
+      error || !paths.length
+        ? { error }
+        : await supabase.storage.from('assets').remove(paths);
+    if (removeError)
+      this.logger.warn('Could not remove the files of a deleted draft.');
   }
 
   /** Checks only the upload itself, so the outcome depends on the inputs alone. */
