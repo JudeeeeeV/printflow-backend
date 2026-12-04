@@ -43,7 +43,7 @@ function send(method, path, { body, headers = {} } = {}) {
       response.on('end', () => {
         const text = Buffer.concat(chunks).toString();
         let data; try { data = JSON.parse(text); } catch { data = text.slice(0, 200); }
-        const part = (name) => Number(new RegExp(`${name};dur=(\d+)`).exec(response.headers['server-timing'] || '')?.[1] ?? NaN);
+        const part = (name) => Number(new RegExp(`${name};dur=([0-9]+)`).exec(response.headers['server-timing'] || '')?.[1] ?? NaN);
         resolve({ status: response.statusCode, data, convert: part('convert'), save: part('save') });
       });
     });
@@ -81,9 +81,9 @@ const median = (values) => (percentile(values, 0.5) + [...values].sort((a, b) =>
       times.push(result);
       const removed = await send('DELETE', `/orders/${result.data.orderId}/draft`);
       if (removed.status !== 200) throw new Error(`Draft ${result.data.orderId} was not deleted: ${removed.status}. Delete it in My Drafts.`);
+      if (Number.isNaN(result.convert + result.save)) throw new Error('The API did not report its processing time.');
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
     }
-    if (times.some((time) => Number.isNaN(time.convert + time.save))) throw new Error('The API did not report its processing time.');
     const total = times.map((time) => time.convert + time.save);
     const line = (name) => `${name.padEnd(8)} median ${median(times.map((time) => time[name]))} ms, runs: ${times.map((time) => time[name]).join(', ')}`;
     const middle = median(total);
