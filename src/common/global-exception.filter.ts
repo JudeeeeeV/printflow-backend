@@ -9,6 +9,7 @@ import {
 import type { Request, Response } from 'express';
 import { OrderDecisionUnavailableException } from './order-decision-unavailable.exception';
 import { DocumentUploadException } from './document-upload-error';
+import { AdminAuditUnavailableException } from '../admin/admin-audit';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -40,7 +41,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         message:
           exception instanceof DocumentUploadException
             ? (exception.getResponse() as { message: string }).message
-            : exception instanceof OrderDecisionUnavailableException
+            : exception instanceof OrderDecisionUnavailableException ||
+                exception instanceof AdminAuditUnavailableException
               ? exception.message
               : 'An internal error occurred',
         requestId,

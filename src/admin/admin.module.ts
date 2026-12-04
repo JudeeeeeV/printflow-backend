@@ -49,6 +49,6 @@ import { ShopRejectionEmailService } from './shop-rejection-email.service';
     AdminTotpMigrationService,
     ShopRejectionEmailService,
   ],
-  exports: [JwtModule],
+  exports: [JwtModule, AdminAuditService],
 })
 export class AdminModule {}

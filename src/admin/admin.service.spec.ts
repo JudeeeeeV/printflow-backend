@@ -12,6 +12,8 @@ import {
 import * as speakeasy from 'speakeasy';
 import * as bcrypt from 'bcrypt';
 
+const auditContext = { actorId: 'admin', requestId: 'test-request' };
+
 function fixture(enabled = true) {
   const admin = {
     id: 'admin',
@@ -25,14 +27,13 @@ function fixture(enabled = true) {
     eq: jest.fn().mockReturnThis(),
     single: jest.fn().mockResolvedValue({ data: admin, error: null }),
   };
-  const insert = jest.fn().mockResolvedValue({ error: null });
   const rpc = jest.fn().mockResolvedValue({ data: true, error: null });
   const sign = jest.fn().mockReturnValue('access-token');
   const secret = speakeasy.generateSecret().base32;
   const service = new AdminService(
     {
       getAdminClient: () => ({
-        from: (table: string) => (table === 'admins' ? query : { insert }),
+        from: () => query,
         rpc,
       }),
     } as unknown as SupabaseService,
@@ -40,12 +41,12 @@ function fixture(enabled = true) {
     {} as DaemonDevicesService,
     { decrypt: () => secret } as unknown as TotpEncryptionService,
     {} as PrintableDocumentService,
+    {} as never,
   );
   return {
     service,
     rpc,
     sign,
-    insert,
     token: () => speakeasy.totp({ secret, encoding: 'base32' }),
   };
 }
@@ -58,33 +59,37 @@ describe('AdminService', () => {
       {} as DaemonDevicesService,
       {} as TotpEncryptionService,
       {} as PrintableDocumentService,
+      {} as never,
     );
     expect(service).toBeDefined();
   });
 
   it('persists a hashed challenge before issuing a password-stage token', async () => {
-    const { service, insert, sign } = fixture();
+    const { service, rpc, sign } = fixture();
     await expect(
-      service.login('admin@example.test', 'password'),
+      service.login('admin@example.test', 'password', auditContext),
     ).resolves.toHaveProperty('requires_2fa', true);
     const payload = sign.mock.calls[0][0];
     expect(payload).toMatchObject({
       tokenType: 'admin-temp',
       jti: expect.any(String),
     });
-    expect(insert.mock.calls[0][0]).toMatchObject({
-      admin_id: 'admin',
-      setup: false,
-      token_id_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-    });
-    expect(insert.mock.calls[0][0].token_id_hash).not.toEqual(payload.jti);
+    expect(rpc).toHaveBeenCalledWith(
+      'begin_audited_admin_login',
+      expect.objectContaining({
+        p_setup: false,
+        p_challenge_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        p_audit: auditContext,
+      }),
+    );
+    expect(rpc.mock.calls[0][1].p_challenge_hash).not.toEqual(payload.jti);
   });
 
   it('fails closed if challenge persistence fails', async () => {
-    const { service, insert, sign } = fixture();
-    insert.mockResolvedValue({ error: { message: 'DB unavailable' } });
+    const { service, rpc, sign } = fixture();
+    rpc.mockResolvedValue({ error: { message: 'DB unavailable' } });
     await expect(
-      service.login('admin@example.test', 'password'),
+      service.login('admin@example.test', 'password', auditContext),
     ).rejects.toBeInstanceOf(InternalServerErrorException);
     expect(sign).not.toHaveBeenCalled();
   });
@@ -93,7 +98,7 @@ describe('AdminService', () => {
     const { service, rpc, sign, token } = fixture();
     rpc.mockResolvedValue({ data: false, error: null });
     await expect(
-      service.verify2FA('admin', token(), 'challenge'),
+      service.verify2FA('admin', token(), 'challenge', auditContext),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(sign).not.toHaveBeenCalled();
     expect(rpc).toHaveBeenCalledTimes(1);
@@ -102,7 +107,7 @@ describe('AdminService', () => {
   it('rejects setup for an already enrolled administrator', async () => {
     const { service, rpc, sign, token } = fixture();
     await expect(
-      service.setup2FA('admin', token(), 'challenge'),
+      service.setup2FA('admin', token(), 'challenge', auditContext),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(sign).not.toHaveBeenCalled();
     expect(rpc).toHaveBeenCalledTimes(1);
@@ -114,10 +119,10 @@ describe('AdminService', () => {
       .mockResolvedValueOnce({ data: true, error: null })
       .mockResolvedValueOnce({ data: false, error: null });
     await expect(
-      service.verify2FA('admin', token(), 'challenge'),
+      service.verify2FA('admin', token(), 'challenge', auditContext),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(rpc).toHaveBeenLastCalledWith(
-      'complete_admin_2fa',
+      'complete_audited_admin_2fa',
       expect.objectContaining({
         p_setup: false,
         p_expected_secret: 'encrypted-seed',
@@ -132,7 +137,7 @@ describe('AdminService', () => {
       throw new Error('Signing failed');
     });
     await expect(
-      service.verify2FA('admin', token(), 'challenge'),
+      service.verify2FA('admin', token(), 'challenge', auditContext),
     ).rejects.toThrow('Signing failed');
     expect(rpc).toHaveBeenCalledTimes(1);
   });

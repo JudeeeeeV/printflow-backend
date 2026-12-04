@@ -10,6 +10,10 @@ import {
 import type { PostgrestSingleResponse } from '@supabase/supabase-js';
 import { SupabaseService } from '../supabase/supabase.service';
 import { OrderDecisionUnavailableException } from '../common/order-decision-unavailable.exception';
+import {
+  checkAdminAuditError,
+  type AdminAuditContext,
+} from '../admin/admin-audit';
 
 export type PaymentMethod = 'GCASH' | 'CASH_ON_PICKUP';
 
@@ -121,13 +125,46 @@ export function throwPaymentError(
   );
 }
 
-export async function applyOrderDecision(
+export function applyOrderDecision(
   supabaseService: SupabaseService,
   orderId: string,
   actorId: string | null,
-  actorType: 'STUDENT' | 'SHOP' | 'ADMIN' | 'SYSTEM',
+  actorType: 'STUDENT' | 'SHOP' | 'SYSTEM',
   action: string,
   data: Record<string, unknown> = {},
+): Promise<PaymentOrder> {
+  return executeOrderDecision(supabaseService, 'apply_order_decision', {
+    p_order: orderId,
+    p_actor: actorId,
+    p_actor_type: actorType,
+    p_action: action,
+    p_data: data,
+  });
+}
+
+export function applyAdminOrderDecision(
+  supabaseService: SupabaseService,
+  orderId: string,
+  audit: AdminAuditContext,
+  action: 'ADMIN_VERIFY' | 'ADMIN_REJECT',
+  data: Record<string, unknown>,
+): Promise<PaymentOrder> {
+  return executeOrderDecision(
+    supabaseService,
+    'apply_audited_admin_order_decision',
+    {
+      p_order: orderId,
+      p_action: action,
+      p_data: data,
+      p_audit: audit,
+    },
+  );
+}
+
+async function executeOrderDecision(
+  supabaseService: SupabaseService,
+  rpcName: 'apply_order_decision' | 'apply_audited_admin_order_decision',
+  args: Record<string, unknown>,
 ): Promise<PaymentOrder> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -136,13 +173,7 @@ export async function applyOrderDecision(
   try {
     result = await supabaseService
       .getAdminClient()
-      .rpc('apply_order_decision', {
-        p_order: orderId,
-        p_actor: actorId,
-        p_actor_type: actorType,
-        p_action: action,
-        p_data: data,
-      })
+      .rpc(rpcName, args)
       .abortSignal(controller.signal);
   } catch {
     paymentLogger.error(
@@ -152,6 +183,8 @@ export async function applyOrderDecision(
   } finally {
     clearTimeout(timeout);
   }
+  if (rpcName === 'apply_audited_admin_order_decision')
+    checkAdminAuditError(result.error);
   if (result.error)
     throwPaymentError(result.error, {
       httpStatus: result.status,

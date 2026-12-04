@@ -96,6 +96,14 @@ Optional CIT Microsoft sign-in additionally requires the Azure provider, institu
 
 A maintainer provisions the first administrator before portal login. `seed-admin.js` consumes `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (at least 12 characters); it is a database-writing maintenance utility, not an automatic installation step. Subsequent administrators use the protected administrator-management workflow. Login requires TOTP enrollment or verification. Do not publish credentials or TOTP enrollment material.
 
+### Administrator audit events
+
+Install `20261204020000_admin_action_auditing.sql` after the admin authentication, payment workflow, and shop rejection notification migrations, before deploying the backend that calls its RPCs. Run `npm run test:admin-audit-sql` for local migration and rollback checks.
+
+The backend records administrator password checks, TOTP enrollment and verification, sign-outs, shop decisions, payment dispute decisions, administrator creation, and printer agent revocation or rescan in `public.admin_audit_events`. Records include the actor when authenticated, action, target, outcome, timestamp, request ID, and source IP when available. The backend stores fixed failure codes and keeps credentials, TOTP values, receipts, and free-text reasons out of these records.
+
+Successful database changes and their audit events commit together. A printer rescan records its request before sending the command and then records the dispatch outcome. Dispatch confirms the server sent the command to the agent. Backend operators can inspect audit records using privileged database access. Browser roles have no access to the table or audit RPCs.
+
 ## 6. Environment Variables
 
 Use [`.env.example`](.env.example) as the backend reference. Never commit `.env` or put backend secrets in either browser application's `VITE_` configuration.

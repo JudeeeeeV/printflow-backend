@@ -4,57 +4,44 @@ import {
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import { Observable, catchError, concatMap, from, map, throwError } from 'rxjs';
+import { Reflector } from '@nestjs/core';
+import { catchError, concatMap, from, throwError } from 'rxjs';
+import {
+  ADMIN_AUDIT_ROUTE,
+  type AdminAuditRequest,
+  type AdminAuditRoute,
+} from './admin-audit';
 import { AdminAuditService } from './admin-audit.service';
-
-type AdminRequest = Request & {
-  user?: { sub?: string };
-  requestId?: string;
-};
 
 @Injectable()
 export class AdminAuditInterceptor implements NestInterceptor {
-  constructor(private readonly audit: AdminAuditService) {}
+  constructor(
+    private readonly audit: AdminAuditService,
+    private readonly reflector: Reflector,
+  ) {}
 
-  intercept(
-    context: ExecutionContext,
-    next: CallHandler<unknown>,
-  ): Observable<unknown> {
-    const request = context.switchToHttp().getRequest<AdminRequest>();
-    const actorId = request.user?.sub;
-    if (!actorId) return next.handle();
-
-    const action = `${request.method} ${request.path}`;
-    const rawTargetId = request.params?.id;
-    const targetId = Array.isArray(rawTargetId) ? rawTargetId[0] : rawTargetId;
-    const targetType = request.path.includes('/orders/')
-      ? 'order'
-      : request.path.includes('/shops/')
-        ? 'shop'
-        : request.path.includes('/daemon-devices/')
-          ? 'daemon_device'
-          : undefined;
-    const baseEvent = {
-      actorId,
-      action,
-      targetType,
-      targetId,
-      requestId: request.requestId || 'unknown',
-      sourceIp: request.ip,
-    };
-
-    return next.handle().pipe(
-      concatMap((value) =>
-        from(this.audit.record({ ...baseEvent, outcome: 'SUCCESS' })).pipe(
-          map(() => value),
-        ),
-      ),
-      catchError((error: unknown) => {
-        return from(
-          this.audit.record({ ...baseEvent, outcome: 'FAILURE' }),
-        ).pipe(concatMap(() => throwError(() => error)));
-      }),
+  intercept(context: ExecutionContext, next: CallHandler<unknown>) {
+    const route = this.reflector.get<AdminAuditRoute>(
+      ADMIN_AUDIT_ROUTE,
+      context.getHandler(),
     );
+    if (!route) return next.handle();
+
+    const request = context.switchToHttp().getRequest<AdminAuditRequest>();
+    // Successful state changes write their event in the database transaction.
+    return next
+      .handle()
+      .pipe(
+        catchError((error: unknown) =>
+          from(
+            this.audit.recordFailure(
+              route,
+              request,
+              error,
+              route.action !== 'ADMIN_PASSWORD_CHECK',
+            ),
+          ).pipe(concatMap(() => throwError(() => error))),
+        ),
+      );
   }
 }

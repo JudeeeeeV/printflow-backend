@@ -16,13 +16,15 @@ import { TotpEncryptionService } from './totp-encryption.service';
 import { createHash, randomUUID } from 'node:crypto';
 import { PrintableDocumentService } from '../orders/printable-document.service';
 import { validateStoredOrderDocument } from '../orders/stored-order-document';
-import { applyOrderDecision } from '../orders/payment-workflow';
+import { applyAdminOrderDecision } from '../orders/payment-workflow';
+import { checkAdminAuditError, type AdminAuditContext } from './admin-audit';
+import { AdminAuditService } from './admin-audit.service';
 import { VerifyShopDto } from './dto/verify-shop.dto';
 
 /** supabase-js types RPC results as `any`. */
 interface RpcResult {
   data: unknown;
-  error: { message: string } | null;
+  error: { message: string; code?: string } | null;
 }
 
 interface AdminRow {
@@ -63,21 +65,40 @@ export class AdminService {
     private daemonDevicesService: DaemonDevicesService,
     private totpEncryption: TotpEncryptionService,
     private printableDocuments: PrintableDocumentService,
+    private auditService: AdminAuditService,
   ) {}
 
   getDaemonDevices() {
     return this.daemonDevicesService.listAll();
   }
 
-  revokeDaemonDevice(deviceId: string) {
-    return this.daemonDevicesService.revokeAsAdmin(deviceId);
+  revokeDaemonDevice(deviceId: string, context: AdminAuditContext) {
+    return this.daemonDevicesService.revokeAsAdmin(deviceId, context);
   }
 
-  rescanDaemonDevice(deviceId: string) {
-    return this.daemonDevicesService.requestPrinterRescanAsAdmin(deviceId);
+  async rescanDaemonDevice(deviceId: string, context: AdminAuditContext) {
+    const event = {
+      context,
+      target: 'daemon_device',
+      targetId: deviceId,
+      outcome: 'SUCCESS',
+    } as const;
+    const result = await this.daemonDevicesService.requestPrinterRescanAsAdmin(
+      deviceId,
+      () =>
+        this.auditService.record({
+          ...event,
+          action: 'ADMIN_DEVICE_RESCAN_REQUEST',
+        }),
+    );
+    await this.auditService.tryRecord({
+      ...event,
+      action: 'ADMIN_DEVICE_RESCAN_DISPATCH',
+    });
+    return result;
   }
 
-  async login(email: string, passwordPlain: string) {
+  async login(email: string, passwordPlain: string, audit: AdminAuditContext) {
     const supabase = this.supabaseService.getAdminClient();
 
     const { data: admin, error } = await supabase
@@ -96,18 +117,32 @@ export class AdminService {
     }
 
     const challengeId = randomUUID();
-    const { error: challengeError } = await supabase
-      .from('admin_login_challenges')
-      .insert({
-        admin_id: admin.id,
-        token_id_hash: this.hashTokenId(challengeId),
-        setup: !admin.is_2fa_enabled,
-        expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
-      });
+    const secret = admin.is_2fa_enabled
+      ? null
+      : speakeasy.generateSecret({
+          name: `PrintFlow Admin (${email})`,
+        });
+    const qrCodeUrl = secret
+      ? await qrcode.toDataURL(secret.otpauth_url!)
+      : null;
+    const { error: challengeError } = await supabase.rpc(
+      'begin_audited_admin_login',
+      {
+        p_challenge_hash: this.hashTokenId(challengeId),
+        p_setup: Boolean(secret),
+        p_expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+        p_encrypted_seed: secret
+          ? this.totpEncryption.encrypt(secret.base32)
+          : null,
+        p_audit: { ...audit, actorId: admin.id },
+      },
+    );
+    checkAdminAuditError(challengeError);
     if (challengeError)
       throw new InternalServerErrorException(
         'Failed to create login challenge',
       );
+
     const tempToken = this.jwtService.sign(
       {
         sub: admin.id,
@@ -118,31 +153,7 @@ export class AdminService {
       { expiresIn: '15m' },
     );
 
-    if (!admin.is_2fa_enabled) {
-      // Generate setup
-      const secret = speakeasy.generateSecret({
-        name: `PrintFlow Admin (${email})`,
-      });
-      const otpauth = secret.otpauth_url;
-      const qrCodeUrl = await qrcode.toDataURL(otpauth!);
-
-      // Store the seed with application-level authenticated encryption.
-      const { data: secretSaved, error: secretError } = await supabase
-        .from('admins')
-        .update({
-          two_factor_secret: null,
-          two_factor_secret_encrypted: this.totpEncryption.encrypt(
-            secret.base32,
-          ),
-        })
-        .eq('id', admin.id)
-        .eq('is_2fa_enabled', false)
-        .select('id')
-        .maybeSingle();
-      if (secretError || !secretSaved) {
-        throw new InternalServerErrorException('Failed to initialize 2FA');
-      }
-
+    if (secret) {
       return {
         requires_setup: true,
         temp_token: tempToken,
@@ -150,19 +161,25 @@ export class AdminService {
         secret: secret.base32,
       };
     }
-
-    return {
-      requires_2fa: true,
-      temp_token: tempToken,
-    };
+    return { requires_2fa: true, temp_token: tempToken };
   }
 
-  setup2FA(adminId: string, token: string, challengeId: string) {
-    return this.complete2FA(adminId, token, challengeId, true);
+  setup2FA(
+    adminId: string,
+    token: string,
+    challengeId: string,
+    audit: AdminAuditContext,
+  ) {
+    return this.complete2FA(adminId, token, challengeId, true, audit);
   }
 
-  verify2FA(adminId: string, token: string, challengeId: string) {
-    return this.complete2FA(adminId, token, challengeId, false);
+  verify2FA(
+    adminId: string,
+    token: string,
+    challengeId: string,
+    audit: AdminAuditContext,
+  ) {
+    return this.complete2FA(adminId, token, challengeId, false, audit);
   }
 
   private async complete2FA(
@@ -170,6 +187,7 @@ export class AdminService {
     token: string,
     challengeId: string,
     setup: boolean,
+    audit: AdminAuditContext,
   ) {
     const supabase = this.supabaseService.getAdminClient();
     if (!challengeId)
@@ -224,9 +242,9 @@ export class AdminService {
       jti: tokenId,
     });
     const { data: completed, error: completeError } = (await supabase.rpc(
-      'complete_admin_2fa',
+      'complete_audited_admin_2fa',
       {
-        p_admin_id: adminId,
+        p_audit: { ...audit, actorId: adminId },
         p_challenge_hash: challengeHash,
         p_totp_step: Math.floor(time / 30) + verified.delta,
         p_setup: setup,
@@ -239,6 +257,7 @@ export class AdminService {
         p_session_expires_at: expiresAt,
       },
     )) as RpcResult;
+    checkAdminAuditError(completeError);
     if (completeError)
       throw new InternalServerErrorException('Failed to complete 2FA');
     if (completed !== true)
@@ -262,16 +281,21 @@ export class AdminService {
     return admin.two_factor_secret || null;
   }
 
-  async revokeSession(adminId: string, tokenId: string): Promise<void> {
-    const tokenIdHash = createHash('sha256')
-      .update(tokenId, 'utf8')
-      .digest('hex');
-    await this.supabaseService
+  async revokeSession(
+    tokenId: string,
+    audit: AdminAuditContext,
+  ): Promise<void> {
+    const result = await this.supabaseService
       .getAdminClient()
-      .from('admin_sessions')
-      .update({ revoked_at: new Date().toISOString() })
-      .eq('admin_id', adminId)
-      .eq('token_id_hash', tokenIdHash);
+      .rpc('revoke_audited_admin_session', {
+        p_session_hash: this.hashTokenId(tokenId),
+        p_audit: audit,
+      });
+    checkAdminAuditError(result.error);
+    if (result.error)
+      throw new InternalServerErrorException('Failed to sign out');
+    if (result.data !== true)
+      throw new UnauthorizedException('Admin session is no longer active');
   }
 
   private hashTokenId(tokenId: string): string {
@@ -300,7 +324,11 @@ export class AdminService {
     );
   }
 
-  async verifyShop(shopId: string, decision: VerifyShopDto) {
+  async verifyShop(
+    shopId: string,
+    decision: VerifyShopDto,
+    audit: AdminAuditContext,
+  ) {
     const { status, submissionVersion } = decision;
     const reason = status === 'REJECTED' ? decision.reason?.trim() : null;
     if (
@@ -333,12 +361,14 @@ export class AdminService {
       );
     }
 
-    const result = await supabase.rpc('review_shop_application', {
+    const result = await supabase.rpc('review_audited_shop_application', {
+      p_audit: audit,
       p_shop_id: shopId,
       p_permit: shop.business_permit_url,
       p_status: status,
       p_reason: reason ?? null,
     });
+    checkAdminAuditError(result.error);
     const saved: unknown = result.data;
     if (result.error) {
       throw new InternalServerErrorException(
@@ -353,20 +383,26 @@ export class AdminService {
     return { verification_status: status, email_queued: status === 'REJECTED' };
   }
 
-  async addAdmin(email: string, plainPassword: string) {
+  async addAdmin(
+    email: string,
+    plainPassword: string,
+    audit: AdminAuditContext,
+  ) {
     const supabase = this.supabaseService.getAdminClient();
     const passwordHash = await bcrypt.hash(plainPassword, 10);
 
-    const { error } = await supabase
-      .from('admins')
-      .insert([{ email, password_hash: passwordHash, is_2fa_enabled: false }])
-      .select();
+    const { error } = await supabase.rpc('create_audited_admin', {
+      p_email: email,
+      p_password_hash: passwordHash,
+      p_audit: audit,
+    });
+    checkAdminAuditError(error);
 
     if (error) {
       if (error.code === '23505') {
         throw new BadRequestException('Admin with this email already exists.');
       }
-      throw new InternalServerErrorException(error.message);
+      throw new InternalServerErrorException('Could not create administrator');
     }
 
     return { message: 'Admin created successfully' };
@@ -403,7 +439,8 @@ export class AdminService {
     orderId: string,
     adminId: string,
     receiptId: string,
-    confirmed?: boolean,
+    confirmed: boolean | undefined,
+    audit: AdminAuditContext,
   ) {
     const supabase = this.supabaseService.getAdminClient();
     const { data: owned, error } = await supabase
@@ -431,11 +468,10 @@ export class AdminService {
         orderId,
       );
     }
-    const order = await applyOrderDecision(
+    const order = await applyAdminOrderDecision(
       this.supabaseService,
       orderId,
-      adminId,
-      'ADMIN',
+      { ...audit, actorId: adminId },
       'ADMIN_VERIFY',
       { receiptId, confirmed },
     );
@@ -451,13 +487,13 @@ export class AdminService {
     orderId: string,
     adminId: string,
     receiptId: string,
-    reason?: string,
+    reason: string | undefined,
+    audit: AdminAuditContext,
   ) {
-    const order = await applyOrderDecision(
+    const order = await applyAdminOrderDecision(
       this.supabaseService,
       orderId,
-      adminId,
-      'ADMIN',
+      { ...audit, actorId: adminId },
       'ADMIN_REJECT',
       { receiptId, reason },
     );

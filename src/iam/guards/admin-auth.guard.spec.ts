@@ -32,7 +32,11 @@ describe('AdminAuthGuard', () => {
       single: jest.fn(async () => adminResult),
     };
     const jwtService = { verifyAsync: jest.fn(async () => payload) };
-    const reflector = { getAllAndOverride: jest.fn(() => undefined) };
+    const reflector = {
+      getAllAndOverride: jest.fn(() => undefined),
+      get: jest.fn(),
+    };
+    const audit = { recordFailure: jest.fn() };
     const supabaseService = {
       getAdminClient: () => ({
         from: (table: string) =>
@@ -44,8 +48,10 @@ describe('AdminAuthGuard', () => {
         jwtService as any,
         reflector as any,
         supabaseService as any,
+        audit as any,
       ),
       reflector,
+      audit,
       sessionChain,
     };
   }
@@ -116,6 +122,29 @@ describe('AdminAuthGuard', () => {
     await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it('records unauthorized attempts for covered routes and skips regular reads', async () => {
+    const { guard, reflector, audit } = createGuard(null);
+    const request = { headers: {} };
+    const context = contextFor(request);
+    const route = { action: 'ADMIN_SIGN_OUT', target: 'admin' };
+
+    reflector.get.mockReturnValueOnce(route);
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(audit.recordFailure).toHaveBeenCalledWith(
+      route,
+      request,
+      expect.any(UnauthorizedException),
+      false,
+    );
+
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(audit.recordFailure).toHaveBeenCalledTimes(1);
   });
 
   it('requires a challenge ID even for a correctly signed temporary token', async () => {

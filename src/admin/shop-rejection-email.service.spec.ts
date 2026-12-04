@@ -118,30 +118,45 @@ describe('admin application review', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
+    const auditContext = { actorId: 'admin', requestId: 'test-request' };
     await expect(
-      service.verifyShop(job.shop_id, {
-        status: 'REJECTED',
-        reason: '  ',
-        submissionVersion: current,
-      }),
+      service.verifyShop(
+        job.shop_id,
+        {
+          status: 'REJECTED',
+          reason: '  ',
+          submissionVersion: current,
+        },
+        auditContext,
+      ),
     ).rejects.toMatchObject({ status: 400 });
     await expect(
-      service.verifyShop(job.shop_id, {
-        status: 'REJECTED',
-        reason: job.reason,
-        submissionVersion: 'old',
-      }),
+      service.verifyShop(
+        job.shop_id,
+        {
+          status: 'REJECTED',
+          reason: job.reason,
+          submissionVersion: 'old',
+        },
+        auditContext,
+      ),
     ).rejects.toMatchObject({ status: 409 });
     expect(rpc).not.toHaveBeenCalled();
     await expect(
-      service.verifyShop(job.shop_id, {
-        status: 'REJECTED',
-        reason: '  ' + job.reason + ' ',
-        submissionVersion: current,
-      }),
+      service.verifyShop(
+        job.shop_id,
+        {
+          status: 'REJECTED',
+          reason: '  ' + job.reason + ' ',
+          submissionVersion: current,
+        },
+        auditContext,
+      ),
     ).resolves.toEqual({ verification_status: 'REJECTED', email_queued: true });
-    expect(rpc).toHaveBeenCalledWith('review_shop_application', {
+    expect(rpc).toHaveBeenCalledWith('review_audited_shop_application', {
+      p_audit: auditContext,
       p_shop_id: job.shop_id,
       p_permit: permit,
       p_status: 'REJECTED',

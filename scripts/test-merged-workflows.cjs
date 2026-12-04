@@ -106,6 +106,27 @@ async function main() {
     await db.exec(readFileSync(`supabase/migrations/${REPAIR}`, 'utf8'));
     assert.deepEqual(await snapshot(stranded), strandedBefore, 'Repair is repeatable without rewriting records');
 
+    // A dispute decision must roll back its payment change and domain history if the admin audit fails.
+    await db.exec("alter table public.admin_audit_events add check (request_id <> 'blocked')");
+    for (const [action, expectedAction] of [
+      ['ADMIN_VERIFY', 'ADMIN_DISPUTE_APPROVE'],
+      ['ADMIN_REJECT', 'ADMIN_DISPUTE_UPHOLD'],
+    ]) {
+      const id = await create();
+      const receiptId = await dispute(id);
+      const decision = (requestId) => rpc('apply_audited_admin_order_decision', [
+        id, action, JSON.stringify({ receiptId, confirmed: true, reason: 'Test dispute decision' }),
+        JSON.stringify({ actorId: admin, requestId }),
+      ]);
+      await rejectWithoutChanges(id, () => decision('blocked'), 'PFA01');
+      await decision(expectedAction);
+      const { rows } = await db.query(
+        'select actor_id, action, target_type, outcome from public.admin_audit_events where target_id=$1',
+        [id],
+      );
+      assert.deepEqual(rows, [{ actor_id: admin, action: expectedAction, target_type: 'order', outcome: 'SUCCESS' }]);
+    }
+
     await rejectWithoutChanges(stranded, () => verify(stranded), '23514');
     await asset(stranded);
     await rejectWithoutChanges(stranded, () => decide(stranded, 'VERIFY', { receiptId: randomUUID(), confirmed: true }), '40001');
