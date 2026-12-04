@@ -107,6 +107,12 @@ interface DraftRow {
   draft_version?: number;
 }
 
+/** Checking and converting an upload, then saving the PDF (NFR-PERF-03). */
+export interface DocumentTiming {
+  convertMs: number;
+  saveMs: number;
+}
+
 interface DraftFile {
   file_url: string | null;
   source_path?: string | null;
@@ -789,6 +795,7 @@ export class OrdersService {
         .catch((error: unknown) => {
           throw documentUploadError(error);
         });
+      const convertedAt = performance.now();
       pageCount = printable.pageCount;
       asset = await this.storePrintable(
         claim,
@@ -796,7 +803,7 @@ export class OrdersService {
         printable.buffer,
         file,
       );
-      this.logDocumentTiming(file, pageCount, startedAt);
+      this.logDocumentTiming(file, pageCount, startedAt, convertedAt);
     } else {
       pageCount = await this.getAssetPageCount(draftId);
     }
@@ -920,11 +927,14 @@ export class OrdersService {
     file: Express.Multer.File,
     pageCount: number,
     startedAt: number,
-  ): void {
-    const ms = Math.round(performance.now() - startedAt);
+    convertedAt: number,
+  ): DocumentTiming {
+    const convertMs = Math.round(convertedAt - startedAt);
+    const saveMs = Math.round(performance.now() - convertedAt);
     this.logger.log(
-      `Document processed type=${file.mimetype} bytes=${file.size} pages=${pageCount} ms=${ms}`,
+      `Document processed type=${file.mimetype} bytes=${file.size} pages=${pageCount} ms=${convertMs + saveMs} convertMs=${convertMs} saveMs=${saveMs}`,
     );
+    return { convertMs, saveMs };
   }
 
   /** The path is fixed per operation, so a retry replaces rather than strands. */
@@ -966,6 +976,7 @@ export class OrdersService {
     payload: CreateOrderDto,
     file: Express.Multer.File,
     operationKey: string = randomUUID(),
+    onTiming?: (timing: DocumentTiming) => void,
   ) {
     const contentHash = this.assertPrintableUpload(file);
     // Evaluate the string sent by FormData
@@ -1019,6 +1030,7 @@ export class OrdersService {
         .catch((error: unknown) => {
           throw documentUploadError(error);
         });
+      const convertedAt = performance.now();
       const pageCount = printable.pageCount;
       const calculatedTotal = this.calculatePrice(
         (shop as unknown as ShopPricingRow).pricing_matrix,
@@ -1035,7 +1047,9 @@ export class OrdersService {
         printable.buffer,
         file,
       );
-      this.logDocumentTiming(file, pageCount, startedAt);
+      onTiming?.(
+        this.logDocumentTiming(file, pageCount, startedAt, convertedAt),
+      );
       const { result } = await claim.commit<CreatedOrderResult>({
         message: 'Order created successfully',
         order: {

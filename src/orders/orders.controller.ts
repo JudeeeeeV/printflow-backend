@@ -7,6 +7,7 @@ import {
   Body,
   Param,
   Req,
+  Res,
   UseGuards,
   UseInterceptors,
   UploadedFile,
@@ -25,7 +26,7 @@ import { UploadReceiptDto } from './dto/upload-receipt.dto';
 import { SupabaseAuthGuard } from '../iam/guards/supabase-auth.guard';
 import { RolesGuard } from '../iam/guards/roles.guard';
 import { Roles } from '../iam/decorators/roles.decorator';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import {
   IMAGE_MIME_TYPES,
   MAX_IMAGE_BYTES,
@@ -112,6 +113,7 @@ export class OrdersController {
     @Body() createOrderDto: CreateOrderDto,
     @UploadedFile() file: Express.Multer.File,
     @Req() req: OrderRequest,
+    @Res({ passthrough: true }) response: Response,
   ) {
     const userId = req.user.id;
     if (!file) {
@@ -123,6 +125,11 @@ export class OrdersController {
       createOrderDto,
       file,
       req.operationKey,
+      ({ convertMs, saveMs }) =>
+        response.setHeader(
+          'Server-Timing',
+          `convert;dur=${convertMs}, save;dur=${saveMs}`,
+        ),
     );
   }
 
