@@ -68,7 +68,13 @@ describe('payment-based analytics', () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       neq: jest.fn().mockReturnThis(),
-      order: jest.fn().mockResolvedValue({ data: orders, error: null }),
+      order: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      or: jest.fn().mockReturnThis(),
+      returns: jest
+        .fn()
+        .mockResolvedValueOnce({ data: orders, error: null })
+        .mockResolvedValue({ data: [], error: null }),
       single: jest
         .fn()
         .mockResolvedValue({ data: { id: 'shop' }, error: null }),

@@ -5,6 +5,12 @@ import {
   Logger,
 } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
+import {
+  manilaDay,
+  resolveAnalyticsRange,
+  type AnalyticsDateQuery,
+} from './analytics-range';
+import { DEFAULT_SHOP_TIMEZONE } from '../shops/shop-availability';
 
 interface OrderStatus {
   state: string;
@@ -24,6 +30,36 @@ interface AnalyticsOrder extends OrderStatus {
   assets: Array<{ file_url: string | null }> | null;
 }
 
+const BATCH_SIZE = 500;
+const csvDate = new Intl.DateTimeFormat('en-PH', {
+  timeZone: DEFAULT_SHOP_TIMEZONE,
+  dateStyle: 'short',
+  timeStyle: 'medium',
+});
+
+function orderFilename(order: AnalyticsOrder, fallback: string): string {
+  const url = order.assets?.[0]?.file_url;
+  if (!url) return fallback;
+  const encoded = url.split(/[?#]/)[0].split('/').at(-1) || '';
+  let name = encoded;
+  try {
+    name = decodeURIComponent(encoded);
+  } catch {
+    // Some legacy storage paths contain unescaped percent characters.
+  }
+  return name.match(/-\d{13}-(.+)$/)?.[1] || name || fallback;
+}
+
+function csvCell(value: string | number): string {
+  const text = String(value);
+  // Treat user-controlled fields as text when opened in a spreadsheet.
+  const startsFormula =
+    /^\s*[=+@-]/.test(text) ||
+    ['\t', '\r', '\n'].some((prefix) => text.startsWith(prefix));
+  const safe = typeof value === 'string' && startsFormula ? "'" + text : text;
+  return '"' + safe.replace(/"/g, '""') + '"';
+}
+
 const isPaid = (order: OrderStatus): boolean =>
   order.payment_status === 'VERIFIED' || order.payment_status === 'COLLECTED';
 
@@ -38,7 +74,8 @@ export class AnalyticsService {
 
   constructor(private readonly supabaseService: SupabaseService) {}
 
-  async getShopAnalytics(shopId: string, startDate?: string, endDate?: string) {
+  private async readReportOrders(shopId: string, dates: AnalyticsDateQuery) {
+    const range = resolveAnalyticsRange(dates);
     const supabase = this.supabaseService.getAdminClient();
     const { data: shop, error: shopError } = await supabase
       .from('shops')
@@ -50,31 +87,70 @@ export class AnalyticsService {
       throw new ForbiddenException('A verified shop account is required');
     }
 
-    // Query all non-draft orders for the shop with expanded fields
-    let query = supabase
-      .from('orders')
-      .select(
-        'id, total, created_at, state, client_id, page_count, paper_size, print_color_mode, payment_method, payment_status, acceptance_status, assets(file_url)',
-      )
-      .eq('shop_id', shopId)
-      .neq('state', 'DRAFT')
-      .order('created_at', { ascending: false });
+    const orders: AnalyticsOrder[] = [];
+    let cursor: AnalyticsOrder | undefined;
+    for (;;) {
+      let query = supabase
+        .from('orders')
+        .select(
+          'id, total, created_at, state, client_id, page_count, paper_size, print_color_mode, payment_method, payment_status, acceptance_status, assets(file_url)',
+        )
+        .eq('shop_id', shopId)
+        .neq('state', 'DRAFT')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(BATCH_SIZE);
 
-    if (startDate) {
-      query = query.gte('created_at', startDate);
+      if (range.start) query = query.gte('created_at', range.start);
+      if (range.endBefore) query = query.lt('created_at', range.endBefore);
+      if (range.end) query = query.lte('created_at', range.end);
+      if (cursor) {
+        // Preserve PostgreSQL's timestamp precision and use the ID to break ties.
+        const timestamp = '"' + cursor.created_at + '"';
+        query = query.or(
+          `created_at.lt.${timestamp},and(created_at.eq.${timestamp},id.lt.${cursor.id})`,
+        );
+      }
+
+      const { data, error } = await query.returns<AnalyticsOrder[]>();
+      if (error || !data) {
+        this.logger.error('Failed to fetch analytics orders.');
+        throw new InternalServerErrorException(
+          'Failed to fetch analytics data',
+        );
+      }
+      if (!data.length) break;
+      orders.push(...data);
+      cursor = data.at(-1);
     }
-    if (endDate) {
-      query = query.lte('created_at', endDate);
-    }
+    return orders;
+  }
 
-    const { data: orders, error } = await query;
+  async exportShopAnalytics(shopId: string, dates: AnalyticsDateQuery = {}) {
+    const orders = await this.readReportOrders(shopId, dates);
+    const header =
+      'Order ID,Client ID,Status,Payment Method,Payment Status,Shop Acceptance,Total,Pages,Date Created,File Name';
+    const rows = orders.map((order) =>
+      [
+        order.id,
+        order.client_id || '',
+        order.state,
+        order.payment_method || '',
+        order.payment_status || '',
+        order.acceptance_status || '',
+        Number(order.total) || 0,
+        Number(order.page_count) || 0,
+        csvDate.format(new Date(order.created_at)),
+        orderFilename(order, 'No File'),
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+    return [header, ...rows].join('\r\n');
+  }
 
-    if (error) {
-      this.logger.error('Failed to fetch analytics: ' + error.message);
-      throw new InternalServerErrorException('Failed to fetch analytics data');
-    }
-
-    const allOrders = (orders || []) as AnalyticsOrder[];
+  async getShopAnalytics(shopId: string, dates: AnalyticsDateQuery = {}) {
+    const allOrders = await this.readReportOrders(shopId, dates);
 
     // State classifications. Only a recorded handover completes an order;
     // reprints are attempts on the same order, so they never add orders,
@@ -131,10 +207,7 @@ export class AnalyticsService {
     // --- Time-Series: Daily Revenue + Daily Pages ---
     const timeSeriesMap = new Map<string, { revenue: number; pages: number }>();
     allOrders.forEach((order) => {
-      const dateStr = new Date(order.created_at).toLocaleDateString('en-US', {
-        month: 'short',
-        day: '2-digit',
-      });
+      const dateStr = manilaDay(order.created_at);
       const existing = timeSeriesMap.get(dateStr) || { revenue: 0, pages: 0 };
 
       if (isPaid(order)) {
@@ -155,19 +228,9 @@ export class AnalyticsService {
       }))
       .reverse();
 
-    if (printVolumeOverTime.length === 0) {
-      printVolumeOverTime.push({ date: 'Today', revenue: 0, pages: 0 });
-    }
-
     // --- Recent Orders (top 10 for the data table) ---
     const recentOrders = allOrders.slice(0, 10).map((order) => {
-      let fileName = 'Unknown File';
-      if (order.assets && order.assets.length > 0 && order.assets[0].file_url) {
-        const urlParts = order.assets[0].file_url.split('/');
-        const rawName = decodeURIComponent(urlParts[urlParts.length - 1]);
-        const match = rawName.match(/-\d{13}-(.+)$/);
-        fileName = match ? match[1] : rawName;
-      }
+      const fileName = orderFilename(order, 'Unknown File');
       return {
         id: order.id,
         fileName,
