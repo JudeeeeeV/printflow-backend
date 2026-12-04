@@ -863,7 +863,7 @@ export class OrdersService {
       );
     }
     // A draft submitted in the meantime was not deleted and keeps its document.
-    if (deleted?.length) await this.removeDraftFiles(assets || []);
+    if (deleted?.length) await this.removeDraftFiles(draft?.assets || []);
 
     return { message: 'Draft deleted successfully' };
   }
