@@ -128,7 +128,9 @@ Keep secrets stable across redeployments. Replacing the TOTP encryption key with
 | `ALLOW_LEGACY_DAEMON_AUTH`                      | Keep `false` for registered-device production use. The old daemon is only for controlled legacy testing.                                                                                                               |
 | `REQUIRE_IDEMPOTENCY_KEY`                       | Optional strict enforcement of order-operation request keys; coordinate with compatible clients.                                                                                                                       |
 
-The sample retains `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `SIGNUP_OTP_SECRET` for the older custom email flow. The current runtime registration/recovery path does not consume them; configure email delivery in Supabase Auth instead.
+Shop application rejection emails use backend SMTP. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (a verified sender), and `FRONTEND_URL` in the backend deployment settings before enabling delivery. The default port is 587 with STARTTLS. Port 465 uses implicit TLS. [Render free web services block outbound SMTP on ports 465 and 587](https://render.com/articles/can-i-send-email-over-smtp-from-render). Use a port supported by both your host and SMTP provider. Signup and password recovery email delivery are configured separately in Supabase Auth.
+
+Apply the shop rejection notification migration before deploying the backend and updated admin portal together. The portal submits the version of the permit being reviewed. The scheduler checks for queued emails every minute and retries temporary errors up to five total attempts. If the sender is unconfigured, jobs stay queued. Inspect delivery state in `printflow_private.shop_rejection_emails` using authorized database access and verify delivery to a test mailbox before rollout. The dashboard notice is available as soon as the rejection is saved.
 
 ### Document limits
 

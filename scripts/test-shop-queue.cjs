@@ -14,7 +14,7 @@ async function main() {
       create type public.order_state as enum ('DRAFT','OPEN_INQUIRY','PROOF_APPROVED','AWAITING_PAYMENT',
         'AWAITING_PAYMENT_VERIFICATION','ESCALATED_DISPUTE','IN_PRODUCTION','PRINTED','EXPIRED');
       create table public.users(id uuid primary key, role text);
-      create table public.shops(id uuid primary key, verification_status text);
+      create table public.shops(id uuid primary key, verification_status text, name text, business_permit_url text);
       create table public.admins(id uuid primary key);
       create table public.orders(id uuid primary key default gen_random_uuid(), client_id uuid, shop_id uuid,
         state public.order_state default 'DRAFT', total numeric(12,2) default 15, created_at timestamptz default now(),

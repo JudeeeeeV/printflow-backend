@@ -27,6 +27,7 @@ interface ShopRow extends ShopAvailability {
   shop_photo_path?: string | null;
   business_permit_url?: string | null;
   gcash_qr_url?: string | null;
+  verification_rejection_reason?: string | null;
   [column: string]: unknown;
 }
 
@@ -88,7 +89,7 @@ export class ShopsService {
     if (error) {
       throw new InternalServerErrorException(error.message);
     }
-    const { shop_photo_path, ...shop } = data;
+    const { shop_photo_path, verification_rejection_reason, ...shop } = data;
     const [shopPhotoUrl, permitUrl, qrUrl] = await Promise.all([
       this.signShopPhoto(shopId, shop_photo_path),
       this.supabaseService.createSignedStorageUrl(
@@ -104,6 +105,10 @@ export class ShopsService {
     ]);
     return {
       ...withEffectiveAvailability(shop),
+      verification_rejection_reason:
+        shop.verification_status === 'REJECTED'
+          ? (verification_rejection_reason ?? null)
+          : null,
       shop_photo_url: shopPhotoUrl,
       business_permit_url: permitUrl,
       gcash_qr_url: qrUrl,
@@ -384,6 +389,7 @@ export class ShopsService {
       .update({
         business_permit_url: fileName,
         verification_status: 'PENDING_REVIEW',
+        verification_rejection_reason: null,
         ai_suggestion: aiSuggestion,
         ai_reasoning: aiReasoning,
       })
