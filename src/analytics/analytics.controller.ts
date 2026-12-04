@@ -1,9 +1,11 @@
 import {
   Controller,
   Get,
+  Header,
   UseGuards,
   Query,
   Req,
+  StreamableFile,
   UnauthorizedException,
 } from '@nestjs/common';
 import { AnalyticsService } from './analytics.service';
@@ -11,6 +13,7 @@ import { SupabaseAuthGuard } from '../iam/guards/supabase-auth.guard';
 import { RolesGuard } from '../iam/guards/roles.guard';
 import type { AuthenticatedRequest } from '../iam/authenticated-request';
 import { Roles } from '../iam/decorators/roles.decorator';
+import type { AnalyticsDateQuery } from './analytics-range';
 
 @Controller('analytics')
 @UseGuards(SupabaseAuthGuard, RolesGuard)
@@ -21,19 +24,31 @@ export class AnalyticsController {
   @Roles('CLERK')
   async getAnalytics(
     @Req() req: Partial<AuthenticatedRequest>,
-    @Query('startDate') startDate?: string,
-    @Query('endDate') endDate?: string,
+    @Query() query: AnalyticsDateQuery,
   ) {
-    const user = req.user;
-    if (!user || !user.id) {
-      throw new UnauthorizedException(
-        `User not found in request: ${JSON.stringify(user)}`,
-      );
-    }
+    return this.analyticsService.getShopAnalytics(this.getShopId(req), query);
+  }
 
-    // A user with role 'CLERK' uses their user ID as the shop ID in our current mapping
-    const shopId = user.id;
+  @Get('export')
+  @Roles('CLERK')
+  @Header('Cache-Control', 'private, no-store')
+  async exportAnalytics(
+    @Req() req: Partial<AuthenticatedRequest>,
+    @Query() query: AnalyticsDateQuery,
+  ) {
+    const csv = await this.analyticsService.exportShopAnalytics(
+      this.getShopId(req),
+      query,
+    );
+    return new StreamableFile(Buffer.from(csv, 'utf8'), {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="shop_orders.csv"',
+    });
+  }
 
-    return this.analyticsService.getShopAnalytics(shopId, startDate, endDate);
+  private getShopId(req: Partial<AuthenticatedRequest>): string {
+    if (!req.user?.id)
+      throw new UnauthorizedException('Shop authentication is required.');
+    return req.user.id;
   }
 }
