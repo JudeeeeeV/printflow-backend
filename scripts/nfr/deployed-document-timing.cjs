@@ -2,7 +2,7 @@
 // deployed build.
 //
 //   STUDENT_TOKEN=<token> node scripts/nfr/deployed-document-timing.cjs \
-//     https://<api> <folder with the 20mb-* files> [runs]
+//     https://<api> <folder with the test files> [runs]
 //
 // Create the files with document-timing.cjs. Use a test student account: each
 // upload becomes a draft, which is deleted again. No shop sees a draft.
@@ -71,7 +71,7 @@ const median = (values) => (percentile(values, 0.5) + [...values].sort((a, b) =>
   if (shops.status !== 200 || !shopId) throw new Error(`Could not read the shops: ${shops.status}`);
   console.log(`NFR-PERF-03 on the deployed build ${api}, ${new Date().toISOString()}, ${RUNS} runs per file\n`);
   let failed = false;
-  for (const name of readdirSync(folder).filter((file) => /^20mb-/.test(file)).sort()) {
+  for (const name of readdirSync(folder).filter((file) => /^\d+mb-/.test(file)).sort()) {
     const bytes = readFileSync(join(folder, name));
     const times = [];
     for (let run = 0; run < RUNS; run++) {

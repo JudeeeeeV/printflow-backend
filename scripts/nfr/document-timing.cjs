@@ -1,6 +1,6 @@
-// NFR-PERF-03 helper. Creates test documents just under 20 MB and times the
+// NFR-PERF-03 helper. Creates test documents just under 20 MB (or another size) and times the
 // same conversion code the API runs.
-// Usage: node scripts/nfr/document-timing.cjs [output-folder] [runs]
+// Usage: node scripts/nfr/document-timing.cjs [output-folder] [runs] [size-in-MB]
 //
 // Timings from a laptop are only an early warning. For the evidence, upload the
 // created files 10 times each to the deployed build and read the
@@ -16,8 +16,9 @@ const { PrintableDocumentService } = require('../../src/orders/printable-documen
 
 const folder = process.argv[2] || join(tmpdir(), 'printflow-nfr-files');
 const RUNS = Number(process.argv[3] || 10);
-const LIMIT = 20 * 1024 * 1024;
-const TARGET = 19.5 * 1024 * 1024;
+const SIZE = Number(process.argv[4] || 20);
+const LIMIT = SIZE * 1024 * 1024;
+const TARGET = LIMIT * 0.975;
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 /** Photo-like image: smooth colour plus sensor-like noise, so it compresses like a photo. */
@@ -32,7 +33,7 @@ async function photo(width, height, sigma, format, quality) {
 async function sized(format, sigma, quality, width) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const buffer = await photo(width, Math.round(width * 1.4142), sigma, format, quality);
-    if (buffer.length < LIMIT && buffer.length > 18.5 * 1024 * 1024) return buffer;
+    if (buffer.length < LIMIT && buffer.length > LIMIT * 0.925) return buffer;
     width = Math.round(width * Math.sqrt(TARGET / buffer.length));
   }
   throw new Error(`Could not size the ${format}`);
@@ -41,7 +42,7 @@ async function sized(format, sigma, quality, width) {
 async function manyPagePdf() {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const pages = 100;
+  const pages = SIZE * 5;
   for (let index = 0; index < pages; index++) {
     const page = pdf.addPage([595.28, 841.89]);
     const picture = await pdf.embedJpg(await sharp(await photo(1000, 600, 22, 'jpg', 72)).jpeg({ quality: 72 }).toBuffer());
@@ -61,7 +62,7 @@ async function manyPagePdf() {
 async function docxWithImages() {
   const pictures = [];
   let total = 0;
-  while (total < TARGET - 1.3 * 1024 * 1024) {
+  while (!total || total + pictures[0].length < TARGET) {
     const picture = await photo(1600, 1100, 25, 'jpg', 85);
     pictures.push(picture);
     total += picture.length;
@@ -82,10 +83,10 @@ async function docxWithImages() {
 (async () => {
   mkdirSync(folder, { recursive: true });
   const kinds = [
-    ['20mb-document.pdf', 'application/pdf', manyPagePdf],
-    ['20mb-images.docx', DOCX, docxWithImages],
-    ['20mb-image.png', 'image/png', () => sized('png', 12, undefined, 2600)],
-    ['20mb-photo.jpg', 'image/jpeg', () => sized('jpg', 18, 92, 4800)],
+    [`${SIZE}mb-document.pdf`, 'application/pdf', manyPagePdf],
+    [`${SIZE}mb-images.docx`, DOCX, docxWithImages],
+    [`${SIZE}mb-image.png`, 'image/png', () => sized('png', 12, undefined, Math.round(2600 * Math.sqrt(SIZE / 20)))],
+    [`${SIZE}mb-photo.jpg`, 'image/jpeg', () => sized('jpg', 18, 92, Math.round(4800 * Math.sqrt(SIZE / 20)))],
   ];
   const service = new PrintableDocumentService();
   console.log(`NFR-PERF-03 local timing, ${new Date().toISOString()}, ${cpus()[0].model.trim()}, ${RUNS} runs per file\nFiles: ${folder}\n`);
@@ -93,7 +94,7 @@ async function docxWithImages() {
     const path = join(folder, name);
     if (!existsSync(path)) writeFileSync(path, await create());
     const buffer = readFileSync(path);
-    if (buffer.length > LIMIT) throw new Error(`${name} is over the 20 MB limit`);
+    if (buffer.length > LIMIT) throw new Error(`${name} is over ${SIZE} MB`);
     const size = `${(buffer.length / 1024 / 1024).toFixed(1)} MB`;
     const times = [];
     try {
