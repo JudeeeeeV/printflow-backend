@@ -7,9 +7,11 @@
 // Create the files with document-timing.cjs. Use a test student account: each
 // upload becomes a draft, which is deleted again. No shop sees a draft.
 //
-// The time runs from the last uploaded byte leaving this computer to the first
-// byte of the answer. It also includes the network, saving the PDF and the
-// database, so the real processing time is shorter than what is reported.
+// The API reports two times in its Server-Timing header, measured on the server
+// after the whole upload has arrived, so your internet speed does not count:
+//   convert  checking the file and converting it to the PDF that is printed
+//   save     writing that PDF to storage, which is in another region
+// The guide measures until the PDF is saved, so the result uses convert + save.
 const { readFileSync, readdirSync } = require('node:fs');
 const https = require('node:https');
 const { join } = require('node:path');
@@ -32,21 +34,19 @@ if (!api?.startsWith('https://') || !folder || !token) {
 
 function send(method, path, { body, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
-    let sentAt;
     const request = https.request(new URL(path, api), {
       method, timeout: 300_000,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Length': body.length } : {}), ...headers },
     }, (response) => {
-      const ms = Math.round(performance.now() - sentAt);
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
       response.on('end', () => {
         const text = Buffer.concat(chunks).toString();
         let data; try { data = JSON.parse(text); } catch { data = text.slice(0, 200); }
-        resolve({ status: response.statusCode, data, ms });
+        const part = (name) => Number(new RegExp(`${name};dur=(\d+)`).exec(response.headers['server-timing'] || '')?.[1] ?? NaN);
+        resolve({ status: response.statusCode, data, convert: part('convert'), save: part('save') });
       });
     });
-    request.on('finish', () => { sentAt = performance.now(); });
     request.on('timeout', () => request.destroy(new Error('timed out')));
     request.on('error', reject);
     request.end(body);
@@ -78,14 +78,17 @@ const median = (values) => (percentile(values, 0.5) + [...values].sort((a, b) =>
       const upload = form({ shopId, isDraft: 'true', paperSize: 'A4', printColorMode: 'COLOR', orderName: 'NFR-PERF-03 test', orientation: 'PORTRAIT', copies: '1' }, name, TYPES[name.split('.').pop()], bytes);
       const result = await send('POST', '/orders', { body: upload.body, headers: { ...upload.headers, 'Idempotency-Key': randomUUID() } });
       if (result.status !== 201 || !result.data.orderId) throw new Error(`${name}: ${result.status} ${JSON.stringify(result.data).slice(0, 300)}`);
-      times.push(result.ms);
+      times.push(result);
       const removed = await send('DELETE', `/orders/${result.data.orderId}/draft`);
       if (removed.status !== 200) throw new Error(`Draft ${result.data.orderId} was not deleted: ${removed.status}. Delete it in My Drafts.`);
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
     }
-    const middle = median(times);
+    if (times.some((time) => Number.isNaN(time.convert + time.save))) throw new Error('The API did not report its processing time.');
+    const total = times.map((time) => time.convert + time.save);
+    const line = (name) => `${name.padEnd(8)} median ${median(times.map((time) => time[name]))} ms, runs: ${times.map((time) => time[name]).join(', ')}`;
+    const middle = median(total);
     if (middle >= TARGET_MS) failed = true;
-    console.log(`${middle < TARGET_MS ? 'PASS' : 'FAIL'}  ${name} (${(bytes.length / 1048576).toFixed(1)} MB): median ${middle} ms, max ${Math.max(...times)} ms\n      runs: ${times.join(', ')}`);
+    console.log(`${middle < TARGET_MS ? 'PASS' : 'FAIL'}  ${name} (${(bytes.length / 1048576).toFixed(1)} MB): median ${middle} ms, max ${Math.max(...total)} ms\n      ${line('convert')}\n      ${line('save')}`);
   }
   console.log(`\nResult: ${failed ? 'FAILED' : 'PASSED'} (median under ${TARGET_MS} ms for every file type)`);
   process.exitCode = failed ? 1 : 0;

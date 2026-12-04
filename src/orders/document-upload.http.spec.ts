@@ -124,6 +124,29 @@ describe('order document HTTP boundary', () => {
       expect.objectContaining({ copies: 1 }),
       expect.objectContaining({ mimetype: 'application/pdf' }),
       expect.stringMatching(/^[0-9a-f-]{36}$/),
+      expect.any(Function),
+    );
+  });
+  it('reports how long the document took, as durations only', async () => {
+    createOrder.mockImplementation(
+      (
+        _user: string,
+        _input: unknown,
+        _file: unknown,
+        _key: string,
+        onTiming: (timing: { convertMs: number; saveMs: number }) => void,
+      ) => {
+        onTiming({ convertMs: 120, saveMs: 45 });
+        return Promise.resolve({ orderId: 'created' });
+      },
+    );
+    const response = await post().attach('file', Buffer.from('%PDF-fixture'), {
+      filename: 'source.pdf',
+      contentType: 'application/pdf',
+    });
+    expect(response.status).toBe(201);
+    expect(response.headers['server-timing']).toBe(
+      'convert;dur=120, save;dur=45',
     );
   });
   it('retains the safe file contract for service validation failures', async () => {
