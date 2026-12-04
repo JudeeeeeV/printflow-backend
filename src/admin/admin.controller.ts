@@ -4,6 +4,7 @@ import {
   Body,
   Get,
   Param,
+  ParseUUIDPipe,
   UseGuards,
   Req,
   Res,
@@ -25,10 +26,13 @@ import {
   setAdminTempCookie,
 } from '../auth/auth-cookies';
 import { AdminAuditInterceptor } from './admin-audit.interceptor';
+import {
+  adminAuditContext,
+  AuditAdminAction,
+  type AdminAuditRequest,
+} from './admin-audit';
 
-interface AdminRequest {
-  user: { sub: string; jti?: string };
-}
+type AdminRequest = AdminAuditRequest & { user: { sub: string; jti: string } };
 
 @Controller('admin')
 @UseInterceptors(AdminAuditInterceptor)
@@ -36,12 +40,18 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Post('auth/login')
+  @AuditAdminAction('ADMIN_PASSWORD_CHECK', 'admin')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async login(
     @Body() body: AdminLoginDto,
+    @Req() request: AdminAuditRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.adminService.login(body.email, body.password);
+    const result = await this.adminService.login(
+      body.email,
+      body.password,
+      adminAuditContext(request),
+    );
     setAdminTempCookie(response, result.temp_token);
     return result.requires_setup
       ? {
@@ -53,6 +63,7 @@ export class AdminController {
   }
 
   @Post('auth/setup-2fa')
+  @AuditAdminAction('ADMIN_2FA_ENROLL', 'admin')
   @UseGuards(AdminAuthGuard)
   @RequireAdminToken('admin-temp')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -64,13 +75,15 @@ export class AdminController {
     const result = await this.adminService.setup2FA(
       req.user.sub,
       body.token,
-      req.user.jti!,
+      req.user.jti,
+      adminAuditContext(req),
     );
     setAdminAccessCookie(response, result.access_token);
     return { success: true };
   }
 
   @Post('auth/verify-2fa')
+  @AuditAdminAction('ADMIN_2FA_VERIFY', 'admin')
   @UseGuards(AdminAuthGuard)
   @RequireAdminToken('admin-temp')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -82,21 +95,24 @@ export class AdminController {
     const result = await this.adminService.verify2FA(
       req.user.sub,
       body.token,
-      req.user.jti!,
+      req.user.jti,
+      adminAuditContext(req),
     );
     setAdminAccessCookie(response, result.access_token);
     return { success: true };
   }
 
   @Post('auth/logout')
+  @AuditAdminAction('ADMIN_SIGN_OUT', 'admin')
   @UseGuards(AdminAuthGuard)
   async logout(
     @Req() request: AdminRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    if (request.user.jti) {
-      await this.adminService.revokeSession(request.user.sub, request.user.jti);
-    }
+    await this.adminService.revokeSession(
+      request.user.jti,
+      adminAuditContext(request),
+    );
     clearAdminCookies(response);
     return { success: true };
   }
@@ -114,15 +130,29 @@ export class AdminController {
   }
 
   @Post('shops/:id/verify')
+  @AuditAdminAction('ADMIN_SHOP_REVIEW', 'shop')
   @UseGuards(AdminAuthGuard)
-  async verifyShop(@Param('id') shopId: string, @Body() body: VerifyShopDto) {
-    return this.adminService.verifyShop(shopId, body);
+  async verifyShop(
+    @Param('id', ParseUUIDPipe) shopId: string,
+    @Body() body: VerifyShopDto,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.verifyShop(
+      shopId,
+      body,
+      adminAuditContext(request),
+    );
   }
 
   @Post('add')
+  @AuditAdminAction('ADMIN_CREATE', 'admin')
   @UseGuards(AdminAuthGuard)
-  async addAdmin(@Body() body: AddAdminDto) {
-    return this.adminService.addAdmin(body.email, body.password);
+  async addAdmin(@Body() body: AddAdminDto, @Req() request: AdminRequest) {
+    return this.adminService.addAdmin(
+      body.email,
+      body.password,
+      adminAuditContext(request),
+    );
   }
 
   @Get('disputes')
@@ -132,9 +162,10 @@ export class AdminController {
   }
 
   @Post('orders/:id/force-approve')
+  @AuditAdminAction('ADMIN_DISPUTE_APPROVE', 'order')
   @UseGuards(AdminAuthGuard)
   async forceApproveOrder(
-    @Param('id') orderId: string,
+    @Param('id', ParseUUIDPipe) orderId: string,
     @Body() body: DisputeDecisionDto,
     @Req() req: AdminRequest,
   ) {
@@ -143,13 +174,15 @@ export class AdminController {
       req.user.sub,
       body.receiptId,
       body.confirmed,
+      adminAuditContext(req),
     );
   }
 
   @Post('orders/:id/uphold-rejection')
+  @AuditAdminAction('ADMIN_DISPUTE_UPHOLD', 'order')
   @UseGuards(AdminAuthGuard)
   async upholdRejection(
-    @Param('id') orderId: string,
+    @Param('id', ParseUUIDPipe) orderId: string,
     @Body() body: DisputeDecisionDto,
     @Req() req: AdminRequest,
   ) {
@@ -158,6 +191,7 @@ export class AdminController {
       req.user.sub,
       body.receiptId,
       body.reason,
+      adminAuditContext(req),
     );
   }
 
@@ -168,14 +202,28 @@ export class AdminController {
   }
 
   @Post('daemon-devices/:id/revoke')
+  @AuditAdminAction('ADMIN_DEVICE_REVOKE', 'daemon_device')
   @UseGuards(AdminAuthGuard)
-  async revokeDaemonDevice(@Param('id') deviceId: string) {
-    return this.adminService.revokeDaemonDevice(deviceId);
+  async revokeDaemonDevice(
+    @Param('id', ParseUUIDPipe) deviceId: string,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.revokeDaemonDevice(
+      deviceId,
+      adminAuditContext(request),
+    );
   }
 
   @Post('daemon-devices/:id/rescan')
+  @AuditAdminAction('ADMIN_DEVICE_RESCAN_DISPATCH', 'daemon_device')
   @UseGuards(AdminAuthGuard)
-  async rescanDaemonDevice(@Param('id') deviceId: string) {
-    return this.adminService.rescanDaemonDevice(deviceId);
+  async rescanDaemonDevice(
+    @Param('id', ParseUUIDPipe) deviceId: string,
+    @Req() request: AdminRequest,
+  ) {
+    return this.adminService.rescanDaemonDevice(
+      deviceId,
+      adminAuditContext(request),
+    );
   }
 }

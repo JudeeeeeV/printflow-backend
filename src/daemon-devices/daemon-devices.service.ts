@@ -12,6 +12,10 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { RegisterDaemonDeviceDto } from './dto/register-daemon-device.dto';
 import { ExchangeDaemonTokenDto } from './dto/exchange-daemon-token.dto';
 import { DeviceConnectionRegistry } from './device-connection.registry';
+import {
+  checkAdminAuditError,
+  type AdminAuditContext,
+} from '../admin/admin-audit';
 
 type ShopRole = 'CLERK' | 'MANAGER';
 
@@ -213,8 +217,20 @@ export class DaemonDevicesService {
     return this.revoke(deviceId, shopId);
   }
 
-  async revokeAsAdmin(deviceId: string) {
-    return this.revoke(deviceId);
+  async revokeAsAdmin(deviceId: string, audit: AdminAuditContext) {
+    const result = await this.supabaseService
+      .getAdminClient()
+      .rpc('revoke_audited_admin_device', {
+        p_device_id: deviceId,
+        p_audit: audit,
+      });
+    checkAdminAuditError(result.error);
+    if (result.error)
+      throw new InternalServerErrorException('Failed to remove printer agent');
+    if (result.data !== true)
+      throw new NotFoundException('Printer agent not found');
+    this.connections.disconnect(deviceId);
+    return { message: 'Printer agent removed successfully.' };
   }
 
   async requestPrinterRescan(deviceId: string, shopId: string, role: string) {
@@ -231,7 +247,10 @@ export class DaemonDevicesService {
     return { message: 'Printer rescan requested.' };
   }
 
-  async requestPrinterRescanAsAdmin(deviceId: string) {
+  async requestPrinterRescanAsAdmin(
+    deviceId: string,
+    beforeDispatch: () => Promise<void>,
+  ) {
     const { data, error } = await this.supabaseService
       .getAdminClient()
       .from('daemon_devices')
@@ -240,6 +259,7 @@ export class DaemonDevicesService {
       .single();
     if (error || !data) throw new NotFoundException('Printer agent not found');
     if (data.revoked_at) throw new BadRequestException('Device is revoked');
+    await beforeDispatch();
     if (
       !this.connections.emit(deviceId, 'agent_command', {
         type: 'RESCAN_PRINTERS',

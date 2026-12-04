@@ -19,6 +19,11 @@ import {
   readCookie,
 } from '../../auth/auth-cookies';
 import { createHash } from 'node:crypto';
+import {
+  ADMIN_AUDIT_ROUTE,
+  type AdminAuditRoute,
+} from '../../admin/admin-audit';
+import { AdminAuditService } from '../../admin/admin-audit.service';
 
 export interface AdminJwtPayload {
   sub: string;
@@ -38,10 +43,27 @@ export class AdminAuthGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly reflector: Reflector,
     private readonly supabaseService: SupabaseService,
+    private readonly audit: AdminAuditService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AdminRequest>();
+    try {
+      return await this.authenticate(context, request);
+    } catch (error: unknown) {
+      const route = this.reflector.get<AdminAuditRoute>(
+        ADMIN_AUDIT_ROUTE,
+        context.getHandler(),
+      );
+      if (route) await this.audit.recordFailure(route, request, error, false);
+      throw error;
+    }
+  }
+
+  private async authenticate(
+    context: ExecutionContext,
+    request: AdminRequest,
+  ): Promise<boolean> {
     const requiredTokenType =
       this.reflector.getAllAndOverride<AdminTokenType>(ADMIN_TOKEN_TYPE_KEY, [
         context.getHandler(),

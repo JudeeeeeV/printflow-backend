@@ -299,11 +299,13 @@ describe('Application security regressions', () => {
       {} as any,
       { decrypt: () => secret } as any,
       {} as any,
+      {} as any,
     );
+    const auditContext = { actorId: 'admin', requestId: 'test-request' };
     const code = speakeasy.totp({ secret, encoding: 'base32' });
     const result = await Promise.allSettled([
-      service.verify2FA('admin', code, 'challenge-a'),
-      service.verify2FA('admin', code, 'challenge-b'),
+      service.verify2FA('admin', code, 'challenge-a', auditContext),
+      service.verify2FA('admin', code, 'challenge-b', auditContext),
     ]);
     expect(result.filter((value) => value.status === 'fulfilled')).toHaveLength(
       1,
@@ -312,7 +314,7 @@ describe('Application security regressions', () => {
       1,
     );
     await expect(
-      service.verify2FA('admin', code, 'challenge-a'),
+      service.verify2FA('admin', code, 'challenge-a', auditContext),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(tables.admin_sessions).toHaveLength(1);
   });

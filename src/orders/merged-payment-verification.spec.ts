@@ -16,6 +16,8 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { OrdersService } from './orders.service';
 import { PrintableDocumentService } from './printable-document.service';
 
+const auditContext = { actorId: 'admin', requestId: 'test-request' };
+
 const query = (data: Record<string, unknown> | null) => ({
   select: jest.fn().mockReturnThis(),
   eq: jest.fn().mockReturnThis(),
@@ -62,6 +64,7 @@ function adminFixture(bytes = Buffer.from('invalid PDF')) {
     {} as DaemonDevicesService,
     {} as TotpEncryptionService,
     documents,
+    {} as never,
   );
   return { service, owned, shop, asset, download, validate, rpc, order };
 }
@@ -76,14 +79,14 @@ describe('merged admin payment verification', () => {
       'admin',
       'current-receipt',
       true,
+      auditContext,
     );
     expect(f.shop.eq).toHaveBeenCalledWith('verification_status', 'VERIFIED');
     expect(f.download).toHaveBeenCalledWith('stored/document.pdf');
     expect(f.validate).toHaveBeenCalledTimes(1);
-    expect(f.rpc).toHaveBeenCalledWith('apply_order_decision', {
+    expect(f.rpc).toHaveBeenCalledWith('apply_audited_admin_order_decision', {
       p_order: 'order',
-      p_actor: 'admin',
-      p_actor_type: 'ADMIN',
+      p_audit: auditContext,
       p_action: 'ADMIN_VERIFY',
       p_data: { receiptId: 'current-receipt', confirmed: true },
     });
@@ -96,7 +99,13 @@ describe('merged admin payment verification', () => {
   it('leaves payment under review when the stored PDF is invalid', async () => {
     const f = adminFixture();
     await expect(
-      f.service.forceApproveOrder('order', 'admin', 'receipt', true),
+      f.service.forceApproveOrder(
+        'order',
+        'admin',
+        'receipt',
+        true,
+        auditContext,
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(f.rpc).not.toHaveBeenCalled();
   });
@@ -118,7 +127,13 @@ describe('merged admin payment verification', () => {
           error: null,
         });
       await expect(
-        f.service.forceApproveOrder('order', 'admin', 'receipt', true),
+        f.service.forceApproveOrder(
+          'order',
+          'admin',
+          'receipt',
+          true,
+          auditContext,
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(f.rpc).not.toHaveBeenCalled();
     },
@@ -128,7 +143,13 @@ describe('merged admin payment verification', () => {
     const f = adminFixture();
     f.shop.single.mockResolvedValue({ data: null, error: null });
     await expect(
-      f.service.forceApproveOrder('order', 'admin', 'receipt', true),
+      f.service.forceApproveOrder(
+        'order',
+        'admin',
+        'receipt',
+        true,
+        auditContext,
+      ),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(f.download).not.toHaveBeenCalled();
     expect(f.rpc).not.toHaveBeenCalled();
@@ -144,7 +165,13 @@ describe('merged admin payment verification', () => {
       });
       f.shop.single.mockResolvedValue({ data: null, error: null });
       f.asset.single.mockResolvedValue({ data: null, error: null });
-      await f.service.forceApproveOrder('order', 'admin', 'receipt', true);
+      await f.service.forceApproveOrder(
+        'order',
+        'admin',
+        'receipt',
+        true,
+        auditContext,
+      );
       expect(f.shop.single).not.toHaveBeenCalled();
       expect(f.download).not.toHaveBeenCalled();
       expect(f.rpc).toHaveBeenCalledTimes(1);
