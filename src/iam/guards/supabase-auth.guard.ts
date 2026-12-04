@@ -17,6 +17,22 @@ import {
   USER_ACCESS_COOKIE,
 } from '../../auth/auth-cookies';
 
+const ACCOUNT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The account a token names. Not proof of anything until Auth confirms it. */
+function claimedAccountId(token: string): string | null {
+  try {
+    const claims = JSON.parse(
+      Buffer.from(token.split('.')[1] || '', 'base64url').toString('utf8'),
+    ) as { sub?: unknown } | null;
+    const id = claims?.sub;
+    return typeof id === 'string' && ACCOUNT_ID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 @Injectable()
 export class SupabaseAuthGuard implements CanActivate {
   constructor(private readonly supabaseService: SupabaseService) {}
@@ -40,11 +56,27 @@ export class SupabaseAuthGuard implements CanActivate {
 
     const supabase = this.supabaseService.getAdminClient();
 
-    // Verify token with Supabase Auth
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser(token);
+    const readProfile = async (id: string) =>
+      await supabase
+        .from('users')
+        .select('role')
+        .eq('id', id)
+        .single<{ role: string }>();
+
+    // Supabase Auth decides whether the token is valid. The role is read at the
+    // same time, using the account the token claims to be for, and is used only
+    // when Auth confirms that same account.
+    const claimedId = claimedAccountId(token);
+    const [
+      {
+        data: { user },
+        error,
+      },
+      claimedProfile,
+    ] = await Promise.all([
+      supabase.auth.getUser(token),
+      claimedId ? readProfile(claimedId) : null,
+    ]);
 
     if (isTemporaryAuthFailure(error)) {
       throw new ServiceUnavailableException(
@@ -55,12 +87,10 @@ export class SupabaseAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or expired token');
     }
 
-    // Fetch user's role from the public.users table
-    const { data: userProfile, error: profileError } = await supabase
-      .from('users')
-      .select('role')
-      .eq('id', user.id)
-      .single<{ role: string }>();
+    const { data: userProfile, error: profileError } =
+      claimedProfile && claimedId === user.id
+        ? claimedProfile
+        : await readProfile(user.id);
 
     throwIfReadFailed(profileError);
     if (profileError || !userProfile) {

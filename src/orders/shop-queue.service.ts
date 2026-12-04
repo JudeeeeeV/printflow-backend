@@ -67,15 +67,19 @@ export class ShopQueueService {
   }
 
   async query(shopId: string, query: ShopQueueQueryDto) {
-    await this.requireShop(shopId);
     if (query.dateFrom && query.dateTo && query.dateFrom > query.dateTo)
       throw new BadRequestException(
         'The start date must not follow the end date.',
       );
     query.search = query.search?.trim();
-    const response: unknown = await this.supabase
-      .getAdminClient()
-      .rpc('shop_queue_query', { p_shop: shopId, p_query: query });
+    // Read together to save a round trip; nothing is returned unless the shop
+    // check passes.
+    const [, response] = await Promise.all([
+      this.requireShop(shopId),
+      this.supabase
+        .getAdminClient()
+        .rpc('shop_queue_query', { p_shop: shopId, p_query: query }),
+    ]);
     const { data, error } = response as { data: unknown; error: unknown };
     if (error || !data)
       throw new InternalServerErrorException(

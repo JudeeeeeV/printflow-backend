@@ -179,6 +179,139 @@ describe('SupabaseAuthGuard', () => {
   });
 });
 
+describe('SupabaseAuthGuard role lookup', () => {
+  const alice = '00000000-0000-4000-8000-00000000000a';
+  const bob = '00000000-0000-4000-8000-00000000000b';
+  const roles: Record<string, string> = { [alice]: 'STUDENT', [bob]: 'CLERK' };
+  const tokenFor = (claims: unknown) =>
+    `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+
+  function setup(token: string, user: { id: string } | null) {
+    const read: string[] = [];
+    let confirmAuth: () => void = () => undefined;
+    const confirmed = new Promise<void>((resolve) => (confirmAuth = resolve));
+    const client = {
+      auth: {
+        getUser: jest.fn(async () => {
+          await confirmed;
+          return {
+            data: { user },
+            error: user ? null : new AuthApiError('Bad JWT', 403, 'bad_jwt'),
+          };
+        }),
+      },
+      from: () => ({
+        select: () => ({
+          eq: (_column: string, id: string) => ({
+            single: () => {
+              read.push(id);
+              return Promise.resolve({
+                data: roles[id] ? { role: roles[id] } : null,
+                error: roles[id] ? null : noRow,
+              });
+            },
+          }),
+        }),
+      }),
+    };
+    const request: {
+      headers: { authorization: string };
+      query: object;
+      user?: { id: string; role: string };
+    } = { headers: { authorization: `Bearer ${token}` }, query: {} };
+    const result = new SupabaseAuthGuard({
+      getAdminClient: () => client,
+    } as unknown as SupabaseService).canActivate({
+      switchToHttp: () => ({ getRequest: () => request }),
+    } as unknown as ExecutionContext);
+    return { read, request, result, confirmAuth };
+  }
+
+  it('reads the role while Auth is still checking the token', async () => {
+    const f = setup(tokenFor({ sub: alice }), { id: alice });
+    expect(f.read).toEqual([alice]);
+    expect(f.request.user).toBeUndefined();
+    f.confirmAuth();
+    await expect(f.result).resolves.toBe(true);
+    expect(f.read).toEqual([alice]);
+    expect(f.request.user).toMatchObject({ id: alice, role: 'STUDENT' });
+  });
+
+  it('never uses the role of an account Auth did not confirm', async () => {
+    const f = setup(tokenFor({ sub: bob }), { id: alice });
+    f.confirmAuth();
+    await expect(f.result).resolves.toBe(true);
+    expect(f.request.user).toMatchObject({ id: alice, role: 'STUDENT' });
+  });
+
+  it('rejects a forged token even when the claimed account exists', async () => {
+    const f = setup(tokenFor({ sub: bob }), null);
+    f.confirmAuth();
+    await expect(f.result).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(f.request.user).toBeUndefined();
+  });
+
+  it.each([
+    'opaque',
+    'a.%%%.c',
+    tokenFor(null),
+    tokenFor({ sub: 5 }),
+    tokenFor({ sub: 'x,y' }),
+  ])('waits for Auth when the token names no account: %s', async (token) => {
+    const f = setup(token, { id: alice });
+    expect(f.read).toEqual([]);
+    f.confirmAuth();
+    await expect(f.result).resolves.toBe(true);
+    expect(f.read).toEqual([alice]);
+  });
+});
+
+describe('OrdersService.getUserOrders', () => {
+  function list(rows: unknown[]) {
+    const query: Record<string, unknown> = {
+      then: (resolve: (value: unknown) => void) =>
+        resolve({ data: rows, error: null, count: rows.length }),
+    };
+    for (const name of ['select', 'eq', 'neq', 'order', 'range'])
+      query[name] = jest.fn().mockReturnValue(query);
+    const from = jest.fn().mockReturnValue(query);
+    const service = new OrdersService(
+      { getAdminClient: () => ({ from }) } as unknown as SupabaseService,
+      {} as PrintableDocumentService,
+    );
+    return { from, result: service.getUserOrders('student') };
+  }
+  const attempt = (
+    attempt_number: number,
+    status: string,
+    resolved_at: string | null = null,
+  ) => ({ attempt_number, status, resolved_at });
+
+  it('takes the stage from the newest attempt in one read and hides attempts', async () => {
+    const { from, result } = list([
+      {
+        id: 'printing',
+        state: 'IN_PRODUCTION',
+        print_jobs: [
+          attempt(1, 'SUBMITTED', '2026-12-01T00:00:00Z'),
+          attempt(3, 'DOWNLOADING'),
+          attempt(2, 'SUBMITTED', '2026-12-02T00:00:00Z'),
+        ],
+      },
+      { id: 'waiting', state: 'IN_PRODUCTION', print_jobs: [] },
+      { id: 'new', state: 'OPEN_INQUIRY', print_jobs: [] },
+    ]);
+    const { data } = await result;
+    expect(data.map((order) => order.fulfillment_stage)).toEqual([
+      'PRINTING',
+      'PREPARING',
+      null,
+    ]);
+    expect(JSON.stringify(data)).not.toContain('print_jobs');
+    expect(from).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('OrdersService.getOrder', () => {
   function service(error: unknown) {
     return new OrdersService(
