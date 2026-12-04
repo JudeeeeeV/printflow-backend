@@ -49,6 +49,14 @@ describe('Shop queue reads', () => {
       InternalServerErrorException,
     );
   });
+  it('never returns queue rows to a shop that is not verified', async () => {
+    const f = fixture();
+    f.single.mockResolvedValue({ data: null, error: null });
+    f.rpc.mockResolvedValue({ data: { data: [], meta: {}, counts: {} } });
+    await expect(
+      f.service.query('other', new ShopQueueQueryDto()),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
   it('keeps queue summaries free of source paths and pinned file identities', () => {
     const summary = queueSummary({
       id: 'id',

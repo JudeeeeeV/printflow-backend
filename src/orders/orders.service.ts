@@ -107,6 +107,27 @@ interface DraftRow {
   draft_version?: number;
 }
 
+type ListedAttempt = Pick<PrintAttemptRow, 'status' | 'resolved_at'> & {
+  attempt_number: number | null;
+};
+
+/** An order in the student's list, with its print attempts read alongside it. */
+interface ListedOrder {
+  id: string;
+  state: string;
+  print_jobs?: ListedAttempt[] | null;
+  [column: string]: unknown;
+}
+
+const latestListedAttempt = (attempts?: ListedAttempt[] | null) =>
+  (attempts || []).reduce<ListedAttempt | null>(
+    (latest, attempt) =>
+      !latest || (attempt.attempt_number ?? 0) > (latest.attempt_number ?? 0)
+        ? attempt
+        : latest,
+    null,
+  );
+
 interface SubmittedDraftRow {
   state: string;
   shop_id: string;
@@ -329,7 +350,10 @@ export class OrdersService {
     limit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 100) : 10;
     let query = supabase
       .from('orders')
-      .select('*, shops(name)', { count: 'exact' })
+      .select(
+        '*, shops(name), print_jobs(status, resolved_at, attempt_number)',
+        { count: 'exact' },
+      )
       .eq('client_id', userId)
       .neq('state', 'DRAFT')
       .order('created_at', { ascending: sortByDate === 'asc' });
@@ -375,13 +399,15 @@ export class OrdersService {
 
     const totalItems = count || 0;
     const totalPages = Math.max(1, Math.ceil(totalItems / limit));
-    const staged = await this.withFulfillmentStages(
-      (data || []) as Array<{ id: string; state: string }>,
-    );
-
     return {
-      data: await Promise.all(
-        staged.map((order) => this.signOrderStorageFields(order)),
+      data: ((data || []) as unknown as ListedOrder[]).map(
+        ({ print_jobs: attempts, ...order }) => ({
+          ...order,
+          fulfillment_stage: fulfillmentStage(
+            order.state,
+            latestListedAttempt(attempts),
+          ),
+        }),
       ),
       meta: {
         currentPage: page,
